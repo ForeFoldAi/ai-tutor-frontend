@@ -8,6 +8,10 @@ export interface SliderSpec {
   step?: number;
   default?: number;
   unit?: string;
+  /** Named options for a stepped control (index = value): rendered as buttons. */
+  choices?: string[];
+  /** Show only while another control has one of these values. */
+  visibleWhen?: Record<string, number[]>;
 }
 
 export interface ButtonSpec {

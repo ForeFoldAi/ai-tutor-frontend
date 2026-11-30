@@ -10,6 +10,8 @@ export interface TopicVizProps {
   onReset: () => void;
   classLevel?: string;
   palette?: Palette;
+  /** Seconds since guided Play started (0 when idle). */
+  phase?: number;
 }
 
 export function useVizPalette(spec: VisualizationSpec, classLevel?: string): Palette {

@@ -53,6 +53,8 @@ interface LearningSetupWizardProps {
   chapterProgressById?: Record<string, number>;
   initialStep?: WizardStep;
   initialSelectedChapters?: string[];
+  /** Called right before navigating to the tutor, so the host skips its own "close" redirect. */
+  onStarted?: () => void;
 }
 
 const METHOD_OPTIONS: {
@@ -62,6 +64,7 @@ const METHOD_OPTIONS: {
   icon: typeof Bot;
   iconBg: string;
   recommended?: boolean;
+  comingSoon?: boolean;
 }[] = [
   {
     id: "ai-tutor",
@@ -86,6 +89,7 @@ const METHOD_OPTIONS: {
     description: "Watch concept videos at your own pace with structured playlists.",
     icon: PlayCircle,
     iconBg: "bg-success/10",
+    comingSoon: true,
   },
 ];
 
@@ -223,6 +227,7 @@ export function LearningSetupWizard({
   chapterProgressById,
   initialStep,
   initialSelectedChapters,
+  onStarted,
 }: LearningSetupWizardProps) {
   const [, setLocation] = useLocation();
   const [step, setStep] = useState<WizardStep>(2);
@@ -238,7 +243,13 @@ export function LearningSetupWizard({
       const parsed = parseChapterInfo(ch.file_name, ch.chapter);
       const rawTitle = cleanDisplayText(ch.chapter);
       const title = rawTitle || parsed.label;
-      const subtitle = cleanDisplayText(ch.file_name) || getChapterSubtitle(subject.subject_name, ch.file_name, parsed.label);
+      // Storage file names ("hesc101.pdf") mean nothing to a student; only show a real label.
+      const fileLabel = cleanDisplayText(ch.file_name);
+      const subtitle = /\.pdf$/i.test(fileLabel) || !fileLabel
+        ? ""
+        : fileLabel === title
+          ? ""
+          : getChapterSubtitle(subject.subject_name, ch.file_name, parsed.label);
 
       return {
         id,
@@ -312,12 +323,17 @@ export function LearningSetupWizard({
     });
   };
 
+  const allFilteredSelected =
+    filteredChapters.length > 0 && filteredChapters.every((ch) => selectedChapters.has(ch.id));
+
+  // Only touches the chapters visible under the current filter; other picks stay as they are.
   const toggleSelectAll = () => {
-    if (selectedChapters.size === filteredChapters.length) {
-      setSelectedChapters(new Set());
-    } else {
-      setSelectedChapters(new Set(filteredChapters.map((ch) => ch.id)));
-    }
+    setSelectedChapters((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) filteredChapters.forEach((ch) => next.delete(ch.id));
+      else filteredChapters.forEach((ch) => next.add(ch.id));
+      return next;
+    });
   };
 
   const handleClose = () => onOpenChange(false);
@@ -341,15 +357,16 @@ export function LearningSetupWizard({
       greet: "1",
     });
 
-    handleClose();
+    if (selectedMethod === "pre-recorded") return; // not available yet (card is disabled)
+    const from = new URLSearchParams(window.location.search).get("from");
+    if (from === "my-learning" || from === "dashboard") params.set("from", from);
 
-    if (selectedMethod === "ai-tutor") {
-      setLocation(`/ai-tutor?${params.toString()}`);
-    } else if (selectedMethod === "ai-voice") {
-      setLocation(`/voice-tutor?${params.toString()}`);
-    } else {
-      alert("Pre-recorded videos feature coming soon!");
-    }
+    // Replace the chapter-picker URL so Back from the tutor returns to where the student
+    // started (My Learning / Dashboard), not to a picker that pops open again.
+    onStarted?.();
+    handleClose();
+    const path = selectedMethod === "ai-voice" ? "/voice-tutor" : "/ai-tutor";
+    setLocation(`${path}?${params.toString()}`, { replace: true });
   };
 
   if (!subject) return null;
@@ -480,9 +497,11 @@ export function LearningSetupWizard({
                               >
                                 {chapter.title}
                               </p>
-                              <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                                {chapter.subtitle}
-                              </p>
+                              {chapter.subtitle ? (
+                                <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                                  {chapter.subtitle}
+                                </p>
+                              ) : null}
                             </div>
                             <Badge
                               className={cn(
@@ -539,9 +558,12 @@ export function LearningSetupWizard({
                       <button
                         key={method.id}
                         type="button"
-                        onClick={() => setSelectedMethod(method.id)}
+                        disabled={method.comingSoon}
+                        aria-disabled={method.comingSoon}
+                        onClick={() => !method.comingSoon && setSelectedMethod(method.id)}
                         className={cn(
                           "flex w-full items-start gap-4 rounded-2xl border p-4 text-left transition-all",
+                          method.comingSoon && "cursor-not-allowed opacity-60",
                           isSelected
                             ? "border-primary bg-primary/5 shadow-sm"
                             : "border-border/60 bg-background hover:border-primary/20"
@@ -574,6 +596,9 @@ export function LearningSetupWizard({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-semibold text-foreground">{method.title}</p>
+                            {method.comingSoon && (
+                              <Badge variant="secondary">Coming soon</Badge>
+                            )}
                             {method.recommended && (
                               <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
                                 Recommended
@@ -702,10 +727,7 @@ export function LearningSetupWizard({
               <div className="flex items-center justify-between gap-3">
                 <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground">
                   <Checkbox
-                    checked={
-                      filteredChapters.length > 0 &&
-                      selectedChapters.size === filteredChapters.length
-                    }
+                    checked={allFilteredSelected}
                     onCheckedChange={toggleSelectAll}
                   />
                   Select All
@@ -723,7 +745,7 @@ export function LearningSetupWizard({
 
             {step === 3 && (
               <Button className="h-11 w-full bg-gradient-brand" onClick={() => setStep(4)}>
-                Start Learning
+                Continue
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             )}

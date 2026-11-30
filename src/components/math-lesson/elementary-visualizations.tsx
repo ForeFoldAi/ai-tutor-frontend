@@ -1338,9 +1338,52 @@ function fmtNum(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-export function PythagorasViz({ spec, values, onChange }: TopicVizProps) {
-  const a = values.a ?? 3;
-  const b = values.b ?? 4;
+function UnitTiles({
+  n,
+  shown,
+  cell,
+  sx,
+  sy,
+  color,
+}: {
+  n: number;
+  shown: number;
+  cell: (i: number, j: number) => [{ x: number; y: number }, { x: number; y: number }];
+  sx: (x: number) => number;
+  sy: (y: number) => number;
+  color: string;
+}) {
+  const tiles = [];
+  for (let k = 0; k < Math.min(shown, n * n); k++) {
+    const i = k % n;
+    const j = Math.floor(k / n);
+    const [p0, p1] = cell(i, j);
+    const x = Math.min(sx(p0.x), sx(p1.x));
+    const y = Math.min(sy(p0.y), sy(p1.y));
+    tiles.push(
+      <rect
+        key={k}
+        x={x + 0.6}
+        y={y + 0.6}
+        width={Math.abs(sx(p1.x) - sx(p0.x)) - 1.2}
+        height={Math.abs(sy(p1.y) - sy(p0.y)) - 1.2}
+        fill={color}
+        opacity={0.55}
+        rx={1}
+      />,
+    );
+  }
+  return <g aria-hidden>{tiles}</g>;
+}
+
+export function PythagorasViz({ spec, values, onChange, phase = 0 }: TopicVizProps) {
+  const a = Math.max(1, Math.round(values.a ?? 3));
+  const b = Math.max(1, Math.round(values.b ?? 4));
+  // Guided play: 1 = count a², 2 = count b², 3 = pour both into c².
+  const stage = Math.round(values.__stage ?? 0);
+  const stageStart = useRef<{ stage: number; t0: number }>({ stage: 0, t0: 0 });
+  if (stageStart.current.stage !== stage) stageStart.current = { stage, t0: phase };
+  const since = Math.max(0, phase - stageStart.current.t0);
   const c2 = a * a + b * b;
   const c = Math.sqrt(c2);
   const exact = Number.isInteger(c);
@@ -1378,6 +1421,41 @@ export function PythagorasViz({ spec, values, onChange }: TopicVizProps) {
         <polygon points={poly(sqA)} fill="#3B82F633" stroke="#3B82F6" strokeWidth={1.5} />
         <polygon points={poly(sqB)} fill="#10B98133" stroke="#10B981" strokeWidth={1.5} />
         <polygon points={poly(sqC)} fill="#F59E0B33" stroke="#F59E0B" strokeWidth={1.5} />
+        {stage >= 1 ? (
+          <UnitTiles
+            n={a}
+            shown={stage === 1 ? Math.floor(since * Math.max(6, (a * a) / 1.8)) : a * a}
+            cell={(i, j) => [{ x: i, y: -j - 1 }, { x: i + 1, y: -j }]}
+            sx={sx}
+            sy={sy}
+            color="#3B82F6"
+          />
+        ) : null}
+        {stage >= 2 ? (
+          <UnitTiles
+            n={b}
+            shown={stage === 2 ? Math.floor(since * Math.max(6, (b * b) / 1.8)) : b * b}
+            cell={(i, j) => [{ x: -i - 1, y: j }, { x: -i, y: j + 1 }]}
+            sx={sx}
+            sy={sy}
+            color="#10B981"
+          />
+        ) : null}
+        {stage >= 3
+          ? (() => {
+              // Fill the tilted square on c: first a² worth (blue), then b² worth (green).
+              const fill = Math.min(1, since / 2.2);
+              const e2 = { x: b, y: a }; // P → far corner, perpendicular to the hypotenuse
+              const t1 = ((a * a) / c2) * fill;
+              const at = (base: { x: number; y: number }, t: number) => ({ x: base.x + e2.x * t, y: base.y + e2.y * t });
+              return (
+                <g>
+                  <polygon points={poly([P, Q, at(Q, t1), at(P, t1)])} fill="#3B82F6" opacity={0.55} />
+                  <polygon points={poly([at(P, t1), at(Q, t1), at(Q, fill), at(P, fill)])} fill="#10B981" opacity={0.55} />
+                </g>
+              );
+            })()
+          : null}
         <polygon points={poly([R, P, Q])} fill="#ffffff" stroke="#1E293B" strokeWidth={2} />
         <path
           d={`M ${sx(0) + m} ${sy(0)} L ${sx(0) + m} ${sy(0) - m} L ${sx(0)} ${sy(0) - m}`}
@@ -1391,10 +1469,10 @@ export function PythagorasViz({ spec, values, onChange }: TopicVizProps) {
           { c: cC, area: `c² = ${c2}`, side: `side c = ${exact ? c : c.toFixed(1)}`, color: "#B45309" },
         ].map((sq) => (
           <g key={sq.area}>
-            <text x={sq.c.x} y={sq.c.y} textAnchor="middle" fontSize={fs} fontWeight={700} fill={sq.color}>
+            <text x={sq.c.x} y={sq.c.y} textAnchor="middle" fontSize={fs} fontWeight={700} fill={sq.color} stroke="#fff" strokeWidth={3} paintOrder="stroke">
               {sq.area}
             </text>
-            <text x={sq.c.x} y={sq.c.y + fs * 0.95} textAnchor="middle" fontSize={fs * 0.7} fill={sq.color}>
+            <text x={sq.c.x} y={sq.c.y + fs * 0.95} textAnchor="middle" fontSize={fs * 0.7} fill={sq.color} stroke="#fff" strokeWidth={2.5} paintOrder="stroke">
               {sq.side}
             </text>
           </g>

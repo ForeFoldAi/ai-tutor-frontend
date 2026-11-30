@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2 } from "lucide-react";
+import {
+  completeLearningChapter,
+  getTutorChapterChat,
+  saveTutorChapterChat,
+} from "@/api/learning";
+import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
+import { toast } from "@/hooks/use-toast";
+import type { VoiceConversationTurn } from "@/types/voice";
 import { useLocation } from "wouter";
 import { ArrowLeft, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,9 +43,83 @@ export default function VoiceTutorPage() {
   }, []);
 
   const greet = new URLSearchParams(window.location.search).get("greet") === "1";
-  const voice = useVoiceTutor({ token: token || "", scope, greet });
-
+  const fromParam = useMemo(() => new URLSearchParams(window.location.search).get("from"), []);
   const primaryChapterId = scope?.chapterIds[0] ? Number(scope.chapterIds[0]) : null;
+  const queryClient = useQueryClient();
+
+  // Voice picks up where the text chat for this chapter left off.
+  const [priorTurns, setPriorTurns] = useState<VoiceConversationTurn[] | undefined>(undefined);
+  useEffect(() => {
+    if (primaryChapterId == null || Number.isNaN(primaryChapterId)) return;
+    let cancelled = false;
+    getTutorChapterChat(primaryChapterId)
+      .then((data) => {
+        if (cancelled) return;
+        const turns = (data.messages ?? [])
+          .filter((m) => m.content.trim() && !m.extras?.is_error)
+          .slice(-10)
+          .map((m) => ({ role: m.role, content: m.content.slice(0, 1500) }));
+        setPriorTurns(turns.length ? turns : undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [primaryChapterId]);
+
+  const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns });
+
+  // Keep the spoken conversation: saved as its own thread in this chapter's chat history.
+  const savedTranscriptRef = useRef(0);
+  const transcriptRef = useRef(voice.transcript);
+  transcriptRef.current = voice.transcript;
+  const saveVoiceTranscript = useCallback(() => {
+    if (primaryChapterId == null || Number.isNaN(primaryChapterId) || !scope) return;
+    const lines = transcriptRef.current.filter((l) => !l.pending && l.text.trim());
+    if (lines.length < 2 || lines.length === savedTranscriptRef.current) return;
+    savedTranscriptRef.current = lines.length;
+    const now = Date.now();
+    void saveTutorChapterChat(primaryChapterId, {
+      subject_name: scope.subject,
+      new_thread: true,
+      messages: lines.map((l, i) => ({
+        id: `voice-${now}-${i}`,
+        role: l.role,
+        content: l.text,
+        created_at: new Date(now).toISOString(),
+        extras: {
+          channel: "voice" as const,
+          ...(l.images?.length ? { related_images: l.images } : {}),
+        },
+      })),
+    })
+      .then(() => void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY }))
+      .catch(() => {
+        savedTranscriptRef.current = 0;
+      });
+  }, [primaryChapterId, scope, queryClient]);
+
+  useEffect(() => {
+    if (voice.state === "ENDED") saveVoiceTranscript();
+  }, [voice.state, saveVoiceTranscript]);
+  useEffect(() => () => saveVoiceTranscript(), [saveVoiceTranscript]);
+
+  const [completed, setCompleted] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const markComplete = async () => {
+    const ids = (scope?.chapterIds ?? []).map(Number).filter((n) => Number.isFinite(n));
+    if (!ids.length) return;
+    setCompleting(true);
+    try {
+      await Promise.all(ids.map((id) => completeLearningChapter(id)));
+      setCompleted(true);
+      void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
+    } catch {
+      toast({ title: "Couldn't mark this chapter complete", description: "Please try again.", variant: "destructive" });
+    } finally {
+      setCompleting(false);
+    }
+  };
   const subjectLabel = scope?.subject || "General";
   const studentName = user?.fullName || "Student";
   const studentInitial = (studentName.split(/\s+/)[0]?.[0] || "S").toUpperCase();
@@ -68,7 +152,10 @@ export default function VoiceTutorPage() {
 
   const handleBack = () => {
     voice.end();
-    setLocation(chapterSelectionPath(scope?.subjectId));
+    saveVoiceTranscript();
+    setLocation(
+      chapterSelectionPath(scope?.subjectId, fromParam === "my-learning" ? { from: "my-learning" } : undefined),
+    );
   };
 
   return (
@@ -132,6 +219,21 @@ export default function VoiceTutorPage() {
           <span className="text-xs text-muted-foreground hidden sm:inline">
             {isLive ? "Connected" : voice.state === "CONNECTING" ? "Connecting…" : "Ready"}
           </span>
+          {scope && primaryChapterId != null ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5"
+              disabled={completed || completing}
+              onClick={() => void markComplete()}
+              data-testid="button-voice-mark-complete"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span className="hidden sm:inline">
+                {completed ? "Completed" : completing ? "Saving…" : "Mark complete"}
+              </span>
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -164,6 +266,7 @@ export default function VoiceTutorPage() {
           onInterrupt={voice.interrupt}
           onEnd={voice.end}
           onSendText={voice.sendText}
+          micless={voice.micless}
         />
       </main>
     </div>

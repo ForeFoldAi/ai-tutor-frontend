@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import type { VisualizationSpec } from "@/types/math-lesson";
 import { defaultSliderValues } from "./formula-utils";
 import { ELEMENTARY_RENDERERS } from "./elementary-visualizations";
+import { GuidedPlayBar, useGuidedPlay } from "@/components/interactive/guided-play";
+import { mathSteps } from "./play-scripts";
 import { CalcGrid, SliderPanel, type TopicVizProps } from "./topic-viz-shared";
 import { ControlPoint } from "./control-point";
 import { SIGNATURE, resolvePalette, MOTION } from "./design-tokens";
@@ -1707,25 +1709,52 @@ export function TopicVisualization({
   const sliders = spec.sliders ?? [];
   const initial = useMemo(() => defaultSliderValues(sliders), [sliders]);
   const [values, setValues] = useState(initial);
-  const onChange = useCallback((id: string, v: number) => {
-    setValues((prev) => ({ ...prev, [id]: v }));
-  }, []);
   const onReset = useCallback(() => setValues(defaultSliderValues(sliders)), [sliders]);
 
   // When catalog marks 3d with scene, parent MathInteractiveVisualization handles SceneRenderer.
   // Topic renderers stay on SVG path unless heights/mensuration use withOptional3D.
 
+  const steps = useMemo(
+    () => mathSteps(spec, { ...defaultSliderValues(sliders), ...values }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the opening values
+    [spec],
+  );
+  const player = useGuidedPlay({ steps, values, setValues, discreteKeys: ["__stage"] });
+  const stopPlayer = player.stop;
+  const onStudentChange = useCallback(
+    (id: string, v: number) => {
+      stopPlayer();
+      setValues((prev) => {
+        const { __stage: _drop, ...rest } = prev; // the student took over: back to the plain picture
+        return { ...rest, [id]: v };
+      });
+    },
+    [stopPlayer],
+  );
+
   const Renderer = TOPIC_RENDERERS[spec.visualizationType];
   if (Renderer) {
     return (
-      <Renderer
-        spec={spec}
-        values={values}
-        onChange={onChange}
-        onReset={onReset}
-        classLevel={classLevel}
-        palette={palette}
-      />
+      <div className="space-y-3">
+        <Renderer
+          spec={spec}
+          values={values}
+          onChange={onStudentChange}
+          onReset={() => {
+            stopPlayer();
+            onReset();
+          }}
+          classLevel={classLevel}
+          palette={palette}
+          phase={player.phase}
+        />
+        <GuidedPlayBar
+          player={player}
+          steps={steps}
+          accent={palette?.primary ?? "#6042a6"}
+          idleHint={steps.length ? `Press Play for a ${steps.length}-step walkthrough, then drag the sliders yourself.` : undefined}
+        />
+      </div>
     );
   }
   return null;

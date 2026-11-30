@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { Button } from "@/components/ui/button";
 
@@ -56,6 +56,12 @@ const SUBJECT_CONFIG: Record<string, SubjectConfig> = {
     bg: "bg-subject-english",
     cardBg: "bg-subject-english/10",
   },
+  "Social Studies": {
+    icon: BookOpen,
+    color: "text-subject-social",
+    bg: "bg-subject-social",
+    cardBg: "bg-subject-social/10",
+  },
   "Computer Science": {
     icon: Monitor,
     color: "text-subject-cs",
@@ -77,8 +83,16 @@ const FALLBACK_CONFIG: SubjectConfig = {
   cardBg: "bg-primary/10",
 };
 
+/** Uploaded names carry the book ("Science - Curiosity", "Social - Part-I"): match the subject part. */
 function getSubjectConfig(name: string) {
-  return SUBJECT_CONFIG[name] ?? FALLBACK_CONFIG;
+  if (SUBJECT_CONFIG[name]) return SUBJECT_CONFIG[name];
+  const n = (name || "").toLowerCase();
+  if (n.startsWith("math")) return SUBJECT_CONFIG.Mathematics;
+  if (n.startsWith("science")) return SUBJECT_CONFIG.Science;
+  if (n.startsWith("english")) return SUBJECT_CONFIG.English;
+  if (n.startsWith("social")) return SUBJECT_CONFIG["Social Studies"] ?? FALLBACK_CONFIG;
+  if (n.startsWith("computer")) return SUBJECT_CONFIG.Computer;
+  return FALLBACK_CONFIG;
 }
 
 const QUICK_START: Array<{
@@ -311,6 +325,7 @@ export default function AILearningStudioPage() {
   const [wizardSubjectId, setWizardSubjectId] = useState<string | null>(null);
   // ponytail: query ?from= is enough until chapter pick gets its own route
   const [wizardReturnTo, setWizardReturnTo] = useState("/ai-learning-studio");
+  const startedRef = useRef(false);
 
   const wizardSubjectApi =
     subjects.find((s) => String(s.id) === wizardSubjectId) ?? null;
@@ -325,7 +340,9 @@ export default function AILearningStudioPage() {
     setWizardOpen(open);
     if (!open) {
       setWizardSubjectId(null);
-      if (match) setLocation(wizardReturnTo);
+      // Start Learning navigates on its own; only a plain close goes back.
+      if (match && !startedRef.current) setLocation(wizardReturnTo);
+      startedRef.current = false;
     }
   };
 
@@ -357,6 +374,9 @@ export default function AILearningStudioPage() {
       <LearningSetupWizard
         open={wizardOpen}
         onOpenChange={handleWizardOpenChange}
+        onStarted={() => {
+          startedRef.current = true;
+        }}
         subject={wizardSubject}
         chapterStatusById={
           wizardSubjectApi
