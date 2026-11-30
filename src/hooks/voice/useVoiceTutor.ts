@@ -405,7 +405,7 @@ export function useVoiceTutor(opts: {
         setHint("Hearing you…");
         return;
       }
-      if (type === "related_images") {
+      if (type === "related_images" || type === "math_lesson" || type === "science_experiment") {
         setTranscript((t) => applyTranscriptEvent(t, msg));
         return;
       }
@@ -426,6 +426,11 @@ export function useVoiceTutor(opts: {
           stateRef.current = "LISTENING";
           setHint("Speak now — take your time, I reply once you stop.");
         }
+        return;
+      }
+      if (type === "utterance_ignored") {
+        // Speech was heard but not clear enough to answer — tell the student instead of going quiet.
+        setHint("I didn't catch that clearly — please say it again, a little closer to the mic.");
         return;
       }
       if (type === "turn_cancelled") {

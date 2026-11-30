@@ -224,4 +224,14 @@ describe("applyTranscriptEvent", () => {
       ["1:u", "1:a", "2:u", "2:a", "3:u", "3:a"],
     );
   });
+  it("keeps an interactive panel on its answer line through text updates", () => {
+    const lesson = { visualization: { visualizationType: "quadrilateral-angle-sum" } } as never;
+    let lines = applyTranscriptEvent([], { type: "math_lesson", turnId: 4, lesson });
+    assert.equal(lines.length, 1);
+    lines = applyTranscriptEvent(lines, { role: "assistant", text: "The angles add up to 360 degrees.", turnId: 4 });
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].mathLesson, lesson);
+    lines = applyTranscriptEvent(lines, { type: "science_experiment", turnId: 9, experiment: undefined });
+    assert.equal(lines.length, 1);
+  });
 });

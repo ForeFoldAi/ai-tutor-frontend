@@ -125,6 +125,10 @@ export interface FinanceSpec {
 export interface VisualizationSpec {
   visualizationType: string;
   title: string;
+  /** Shape panels: preset to open on (e.g. "Kite"). */
+  initialShape?: string;
+  /** Shape panels: start with the diagonals drawn. */
+  showDiagonals?: boolean;
   description?: string;
   renderMode?: "2d" | "3d";
   scene?: SceneSpec | null;

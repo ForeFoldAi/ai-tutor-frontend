@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { TutorMessageProse } from "@/lib/render-tutor-text";
 import { TextbookImageGallery } from "@/components/assistant-message-content";
+import { MathLessonPanel } from "@/components/math-lesson/math-lesson-panel";
+import { ScienceExperimentPanel } from "@/components/science-experiment/science-experiment-panel";
 import {
   ImageAttachControl,
   ensureUploadedImageIds,
@@ -104,6 +106,16 @@ function MessageBubble({
           ) : null}
           {images.length > 0 ? (
             <TextbookImageGallery images={images} token={accessToken} className={line.text ? undefined : "mt-0 pt-0 border-t-0"} />
+          ) : null}
+          {!isUser && line.text && line.mathLesson ? (
+            <div className="mt-3 w-full overflow-hidden">
+              <MathLessonPanel lesson={line.mathLesson} />
+            </div>
+          ) : null}
+          {!isUser && line.text && line.scienceExperiment ? (
+            <div className="mt-3 w-full overflow-hidden">
+              <ScienceExperimentPanel experiment={line.scienceExperiment} />
+            </div>
           ) : null}
         </div>
       </div>
