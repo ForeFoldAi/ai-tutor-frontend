@@ -354,9 +354,11 @@ function segmentsCross(p1: Pt, p2: Pt, p3: Pt, p4: Pt) {
   return o(p1, p2, p3) * o(p1, p2, p4) < 0 && o(p3, p4, p1) * o(p3, p4, p2) < 0;
 }
 
-export function QuadrilateralMorphViz(_props: TopicVizProps) {
-  const [P, setP] = useState<Pt[]>(QUAD_PRESETS.Trapezium);
+export function QuadrilateralMorphViz({ spec }: TopicVizProps) {
+  // Open on the shape the student asked about (a kite question shows a kite).
+  const [P, setP] = useState<Pt[]>(QUAD_PRESETS[spec?.initialShape ?? ""] ?? QUAD_PRESETS.Trapezium);
   const [active, setActive] = useState<number | null>(null);
+  const [showDiag, setShowDiag] = useState<boolean>(Boolean(spec?.showDiagonals));
   const G = { x: P.reduce((s, p) => s + p.x, 0) / 4, y: P.reduce((s, p) => s + p.y, 0) / 4 };
   const next = (i: number) => P[(i + 1) % 4];
   const prev = (i: number) => P[(i + 3) % 4];
@@ -402,6 +404,23 @@ export function QuadrilateralMorphViz(_props: TopicVizProps) {
                 ? "Kite"
                 : "Quadrilateral";
   const title = name === "Concave" ? "Concave quadrilateral" : name === "Quadrilateral" ? "General quadrilateral" : name;
+
+  // Diagonals AC and BD: where they cross, and whether they are equal / bisect / meet at 90°.
+  const dAC = dist(P[0], P[2]);
+  const dBD = dist(P[1], P[3]);
+  const den = (P[0].x - P[2].x) * (P[1].y - P[3].y) - (P[0].y - P[2].y) * (P[1].x - P[3].x);
+  const tCross =
+    Math.abs(den) < 1e-6
+      ? null
+      : ((P[0].x - P[1].x) * (P[1].y - P[3].y) - (P[0].y - P[1].y) * (P[1].x - P[3].x)) / den;
+  const O = tCross == null ? null : { x: P[0].x + tCross * (P[2].x - P[0].x), y: P[0].y + tCross * (P[2].y - P[0].y) };
+  const diagEqual = eq(dAC, dBD);
+  const bisect = O != null && eq(dist(P[0], O), dist(O, P[2])) && eq(dist(P[1], O), dist(O, P[3]));
+  const diagRight = (() => {
+    const a = { x: P[2].x - P[0].x, y: P[2].y - P[0].y };
+    const b = { x: P[3].x - P[1].x, y: P[3].y - P[1].y };
+    return Math.abs(a.x * b.x + a.y * b.y) / ((Math.hypot(a.x, a.y) || 1) * (Math.hypot(b.x, b.y) || 1)) < 0.02;
+  })();
 
   const parColor = (i: number) => {
     if ((i === 0 || i === 2) && abDc) return SIGNATURE.blue;
@@ -486,6 +505,20 @@ export function QuadrilateralMorphViz(_props: TopicVizProps) {
               );
             })
           : null}
+        {showDiag && !crossed ? (
+          <g>
+            <line x1={P[0].x} y1={P[0].y} x2={P[2].x} y2={P[2].y} stroke={SIGNATURE.red} strokeWidth={1.8} strokeDasharray="6 4" />
+            <line x1={P[1].x} y1={P[1].y} x2={P[3].x} y2={P[3].y} stroke="#7C3AED" strokeWidth={1.8} strokeDasharray="6 4" />
+            {O ? (
+              <>
+                <circle cx={O.x} cy={O.y} r={3.5} fill="#0F172A" />
+                <text x={O.x + 7} y={O.y - 6} fontSize={11} fontWeight={800} fill="#0F172A" {...HALO}>
+                  O
+                </text>
+              </>
+            ) : null}
+          </g>
+        ) : null}
         {P.map((p, i) => {
           const at = awayFrom(p, G, 16);
           return (
@@ -521,6 +554,25 @@ export function QuadrilateralMorphViz(_props: TopicVizProps) {
             This is a {title}
           </p>
           <p className="text-xs">{QUAD_WHY[name]}</p>
+          <div className="flex flex-wrap justify-center gap-1.5 text-xs">
+            <Button type="button" size="sm" variant={showDiag ? "default" : "outline"} className="h-6 px-2 text-xs" onClick={() => setShowDiag((v) => !v)}>
+              {showDiag ? "Hide diagonals" : "Show diagonals"}
+            </Button>
+          </div>
+          {showDiag ? (
+            <div className="space-y-1">
+              <p className="text-xs tabular-nums">
+                <span style={{ color: SIGNATURE.red }} className="font-semibold">AC = {lenLabel(dAC)}</span>
+                {"  ·  "}
+                <span style={{ color: "#7C3AED" }} className="font-semibold">BD = {lenLabel(dBD)}</span>
+              </p>
+              <div className="flex flex-wrap justify-center gap-1.5 text-xs">
+                {check(diagEqual, "diagonals equal")}
+                {check(bisect, "diagonals bisect each other")}
+                {check(diagRight, "diagonals at 90°")}
+              </div>
+            </div>
+          ) : null}
           <div className="flex flex-wrap justify-center gap-1.5 text-xs">
             {check(abDc, "AB parallel to DC")}
             {check(adBc, "AD parallel to BC")}

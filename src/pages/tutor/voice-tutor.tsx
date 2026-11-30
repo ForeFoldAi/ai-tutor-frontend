@@ -90,6 +90,8 @@ export default function VoiceTutorPage() {
         extras: {
           channel: "voice" as const,
           ...(l.images?.length ? { related_images: l.images } : {}),
+          ...(l.mathLesson ? { math_lesson: l.mathLesson } : {}),
+          ...(l.scienceExperiment ? { science_experiment: l.scienceExperiment } : {}),
         },
       })),
     })

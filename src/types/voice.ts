@@ -1,3 +1,5 @@
+import type { MathLesson } from "@/types/math-lesson";
+import type { ScienceExperiment } from "@/types/science-experiment";
 import type { RelatedTextbookImage } from "@/components/assistant-message-content";
 
 export type VoiceState =
@@ -39,6 +41,9 @@ export type TranscriptLine = {
   pending?: boolean;
   /** Textbook figures for this assistant answer — kept with the line, never cleared by later turns. */
   images?: RelatedTextbookImage[];
+  /** Interactive explanation for this answer (same payloads as text chat). */
+  mathLesson?: MathLesson;
+  scienceExperiment?: ScienceExperiment;
   /** Local object URL for a student upload shown in the chat bubble (Ask Learn Mastro voice). */
   userImageUrl?: string;
 };

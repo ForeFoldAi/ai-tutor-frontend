@@ -9,6 +9,8 @@ export type TranscriptWsMessage = {
   action?: string;
   images?: TranscriptLine["images"];
   userImageUrl?: string;
+  lesson?: TranscriptLine["mathLesson"];
+  experiment?: TranscriptLine["scienceExperiment"];
 };
 
 /** Apply a voice WS transcript / turn_cancelled / related_images event to transcript state. */
@@ -47,6 +49,21 @@ export function applyTranscriptEvent(
     // Figures often arrive before the first spoken sentence: hold them on an
     // empty assistant line that the answer text fills in (UI hides until text).
     return [...lines, { role: "assistant", text: "", turnId, images }];
+  }
+
+  if (msg.type === "math_lesson" || msg.type === "science_experiment") {
+    const patch: Partial<TranscriptLine> =
+      msg.type === "math_lesson"
+        ? msg.lesson && typeof msg.lesson === "object" ? { mathLesson: msg.lesson } : {}
+        : msg.experiment && typeof msg.experiment === "object" ? { scienceExperiment: msg.experiment } : {};
+    if (!Object.keys(patch).length) return lines;
+    const idx = lines.findIndex((l) => l.role === "assistant" && l.turnId === turnId);
+    if (idx >= 0) {
+      const next = lines.slice();
+      next[idx] = { ...lines[idx], ...patch };
+      return next;
+    }
+    return [...lines, { role: "assistant", text: "", turnId, ...patch }];
   }
 
   const role = msg.role === "assistant" ? "assistant" : "user";
@@ -97,6 +114,8 @@ export function applyTranscriptEvent(
     turnId,
     ...(action ? { action } : prev?.action ? { action: prev.action } : {}),
     ...(prev?.images ? { images: prev.images } : {}),
+    ...(prev?.mathLesson ? { mathLesson: prev.mathLesson } : {}),
+    ...(prev?.scienceExperiment ? { scienceExperiment: prev.scienceExperiment } : {}),
   };
   if (prev) {
     // Progressive speech updates must not shrink a longer final reply.
