@@ -13,6 +13,8 @@ export interface LabProps {
   view: ExperimentViewMode;
   values: Record<string, number>;
   animating: boolean;
+  /** Seconds since Play started (0 when idle) — drives continuous motion. */
+  phase?: number;
   colorHint?: string;
   onObservation?: (text: string) => void;
 }
@@ -77,6 +79,40 @@ function pulse(on: boolean) {
 
 function bounce(on: boolean) {
   return on ? "animate-bounce" : "";
+}
+
+/** 0→1→0 triangle wave: bounce between walls without trig wobble. */
+function tri01(t: number): number {
+  const x = ((t % 2) + 2) % 2;
+  return x < 1 ? x : 2 - x;
+}
+
+/** Point at fraction f (0–1) along a polyline. */
+function along(points: [number, number][], f: number): [number, number] {
+  const segs = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+  const total = segs.reduce((a, b) => a + b, 0) || 1;
+  let d = (((f % 1) + 1) % 1) * total;
+  for (let i = 0; i < segs.length; i++) {
+    if (d <= segs[i]) {
+      const t = segs[i] ? d / segs[i] : 0;
+      return [points[i][0] + (points[i + 1][0] - points[i][0]) * t, points[i][1] + (points[i + 1][1] - points[i][1]) * t];
+    }
+    d -= segs[i];
+  }
+  return points[points.length - 1];
+}
+
+/** Light pulses travelling along a ray path while playing. */
+function Pulses({ points, phase, color, count = 3, speed = 0.45 }: { points: [number, number][]; phase: number; color: string; count?: number; speed?: number }) {
+  if (!phase) return null;
+  return (
+    <>
+      {Array.from({ length: count }, (_, i) => {
+        const [x, y] = along(points, phase * speed + i / count);
+        return <circle key={i} cx={x} cy={y} r="4" fill={color} opacity="0.9" />;
+      })}
+    </>
+  );
 }
 
 type LabFn = React.FC<LabProps>;
@@ -365,31 +401,79 @@ const SimpleMachinesLab = tri(
 );
 
 // ─── states-of-matter-lab ────────────────────────────────────────────────────
+// Particles in a box: a solid vibrates on a lattice, a liquid slides around at the bottom,
+// a gas flies and bounces off every wall — speed rises with temperature.
+function particleState(temp: number): "Solid" | "Liquid" | "Gas" {
+  return temp < 0 ? "Solid" : temp < 100 ? "Liquid" : "Gas";
+}
+
+function ParticleBox({ temp, phase }: { temp: number; phase: number }) {
+  const state = particleState(temp);
+  const speed = Math.max(0.15, (temp + 20) / 40);
+  const box = { x: 100, y: 34, w: 160, h: 150 };
+  const n = 16;
+  const pts = Array.from({ length: n }, (_, i) => {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    const seed = (i * 37) % 11;
+    if (state === "Solid") {
+      const jig = 1.2 + speed * 1.2;
+      return [
+        box.x + 35 + col * 30 + jig * Math.sin(phase * 18 + i),
+        box.y + box.h - 22 - row * 26 + jig * Math.cos(phase * 21 + i * 1.3),
+      ];
+    }
+    if (state === "Liquid") {
+      const x = box.x + 14 + tri01(phase * speed * 0.35 + seed / 11 + col * 0.21) * (box.w - 28);
+      const y = box.y + box.h - 14 - (row * 15 + 3 * Math.sin(phase * 3 * speed + i));
+      return [x, y];
+    }
+    return [
+      box.x + 8 + tri01(phase * speed * 0.55 + seed / 7) * (box.w - 16),
+      box.y + 8 + tri01(phase * speed * 0.43 + (i * 13) / 17) * (box.h - 16),
+    ];
+  });
+  return (
+    <>
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx="8" fill="#fff" stroke={SIGNATURE.blue} strokeWidth="2" />
+      {state === "Liquid" ? (
+        <rect x={box.x + 2} y={box.y + box.h - 72} width={box.w - 4} height="70" rx="6" fill="#dbeafe" opacity="0.6" />
+      ) : null}
+      {pts.map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r={state === "Gas" ? 6 : 9} fill={SIGNATURE.blue} stroke="#1e3a8a" strokeWidth="0.8" />
+      ))}
+      <Lbl x={180} y={24} size={12}>{state}</Lbl>
+      <Lbl x={180} y={206} size={10} fill="#475569">{temp.toFixed(0)}°C — {state === "Solid" ? "vibrate in place" : state === "Liquid" ? "slide past each other" : "fly freely and fill the box"}</Lbl>
+    </>
+  );
+}
+
 const StatesOfMatterLab = tri(
-  ({ values, animating }) => {
-    const { values: m } = computeMotion("states-of-matter-lab", values);
+  ({ values, phase = 0 }) => (
+    <LabSvg>
+      <ParticleBox temp={values.temperature ?? 20} phase={phase || 0.001} />
+    </LabSvg>
+  ),
+  ({ values, phase = 0 }) => {
     const temp = values.temperature ?? 20;
-    const state = temp < 0 ? "Solid" : temp < 100 ? "Liquid" : "Gas";
+    const speed = Math.max(0.15, (temp + 20) / 40);
     return (
       <LabSvg>
-        <rect x="130" y="60" width="100" height="100" rx="6" fill="#fff" stroke="#2d70b3" strokeWidth="2" />
-        <Lbl x={180} y={55}>{state}</Lbl>
-        {[...Array(8)].map((_, i) => (
-          <circle key={i} cx={150 + (i % 4) * 20} cy={90 + Math.floor(i / 4) * 35} r={state === "Gas" ? 5 : 7} fill={SIGNATURE.blue} className={animating ? "animate-bounce" : ""} style={{ animationDuration: `${1 / (m.particle_speed ?? 1)}s` }} />
-        ))}
-        <Lbl x={180} y={190}>T = {temp}°C | speed {m.particle_speed?.toFixed?.(2) ?? "—"}</Lbl>
+        {[0, 1, 2].map((k) => {
+          const [x, y] = [100 + k * 80, 110];
+          const a = (phase * speed * 2 + k) * Math.PI;
+          return (
+            <g key={k}>
+              <circle cx={x + 14 * Math.cos(a)} cy={y + 14 * Math.sin(a)} r="9" fill={SIGNATURE.blue} />
+              <line x1={x} y1={y} x2={x + 26 * Math.cos(a)} y2={y + 26 * Math.sin(a)} stroke={SIGNATURE.orange} strokeWidth="2" markerEnd="url(#arr)" />
+            </g>
+          );
+        })}
+        <Lbl x={180} y={190} size={11}>More heat → more kinetic energy → faster particles</Lbl>
       </LabSvg>
     );
   },
-  ({ values, animating }) => (
-    <LabSvg>
-      {[...Array(15)].map((_, i) => (
-        <circle key={i} cx={40 + (i % 5) * 60} cy={50 + Math.floor(i / 5) * 45} r="5" fill="#2d70b3" className={animating ? "animate-pulse" : ""} />
-      ))}
-      <Lbl x={180} y={200}>Particles {values.temperature ?? 20}°C — {values.temperature ?? 20 < 0 ? "vibrate in place" : "move freely"}</Lbl>
-    </LabSvg>
-  ),
-  () => <LabSvg><Sci eq="Solid ⇌ Liquid ⇌ Gas (heat)" note="Particle model of matter." /></LabSvg>,
+  () => <LabSvg><Sci eq="Solid ⇌ Liquid ⇌ Gas" note="Heating gives particles energy to overcome the forces holding them together." /></LabSvg>,
 );
 
 // ─── ecosystem-lab ─────────────────────────────────────────────────────────────
@@ -497,77 +581,373 @@ const MotionGrapherLab = tri(
 );
 
 // ─── light-optics-bench ────────────────────────────────────────────────────────
+// Three setups, drawn to scale from the slider values:
+//   0 plane mirror (angle i = angle r), 1 glass block (Snell, n = 1.5), 2 convex lens (lens formula).
+const RAY = SIGNATURE.orange;
+const RAY_OUT = SIGNATURE.blue;
+const AXIS = "#94a3b8";
+const GLASS_N = 1.5;
+const LENS_X = 180;
+const AXIS_Y = 112;
+const PX_PER_CM = 2.6;
+
+function opticsSetup(values: Record<string, number>): 0 | 1 | 2 {
+  const s = Math.round(values.setup ?? values.mode ?? 0);
+  return s === 2 ? 2 : s === 1 ? 1 : 0;
+}
+
+/** Point at distance `len` from (x, y) along `deg` (0 = +x, 90 = up on screen). */
+function polar(x: number, y: number, len: number, deg: number): [number, number] {
+  const r = (deg * Math.PI) / 180;
+  return [x + len * Math.cos(r), y - len * Math.sin(r)];
+}
+
+function AngleArc({ cx, cy, r, from, to, color }: { cx: number; cy: number; r: number; from: number; to: number; color: string }) {
+  const [x1, y1] = polar(cx, cy, r, from);
+  const [x2, y2] = polar(cx, cy, r, to);
+  const sweep = to > from ? 0 : 1;
+  return <path d={`M${x1},${y1} A${r},${r} 0 0 ${sweep} ${x2},${y2}`} fill="none" stroke={color} strokeWidth="1.5" />;
+}
+
+/** Extend the line through a→b to the canvas edge (x = 6 or 354). */
+function extend(a: [number, number], b: [number, number], toX: number): [number, number] {
+  const dx = b[0] - a[0];
+  if (Math.abs(dx) < 1e-6) return b;
+  const t = (toX - a[0]) / dx;
+  return [toX, a[1] + t * (b[1] - a[1])];
+}
+
+function MirrorScene({ angle, animating, phase = 0 }: { angle: number; animating: boolean; phase?: number }) {
+  const P: [number, number] = [236, AXIS_Y];
+  const a = polar(P[0], P[1], 118, 180 - angle); // incident comes from upper left
+  const b = polar(P[0], P[1], 118, 180 + angle); // reflected leaves to lower left
+  return (
+    <>
+      <rect x="236" y="26" width="10" height="172" fill="#e2e8f0" />
+      <line x1="236" y1="26" x2="236" y2="198" stroke="#64748b" strokeWidth="3" />
+      <Lbl x={252} y={40} anchor="start" size={10} fill="#475569">Mirror</Lbl>
+      <line x1="120" y1={AXIS_Y} x2="236" y2={AXIS_Y} stroke={AXIS} strokeDasharray="5 4" />
+      <Lbl x={118} y={AXIS_Y + 4} anchor="end" size={9} fill="#64748b">normal</Lbl>
+      <line x1={a[0]} y1={a[1]} x2={P[0]} y2={P[1]} stroke={RAY} strokeWidth="2.5" markerEnd="url(#arr)" className={pulse(animating)} />
+      <line x1={P[0]} y1={P[1]} x2={b[0]} y2={b[1]} stroke={RAY_OUT} strokeWidth="2.5" markerEnd="url(#arr)" />
+      <AngleArc cx={P[0]} cy={P[1]} r={30} from={180 - angle} to={180} color={RAY} />
+      <AngleArc cx={P[0]} cy={P[1]} r={30} from={180} to={180 + angle} color={RAY_OUT} />
+      <Lbl x={a[0] + 4} y={a[1] - 6} anchor="start" size={10} fill={RAY}>incident ray</Lbl>
+      <Lbl x={b[0] + 4} y={b[1] + 14} anchor="start" size={10} fill={RAY_OUT}>reflected ray</Lbl>
+      <Lbl x={196} y={AXIS_Y - 10} size={10} fill={RAY}>i = {angle}°</Lbl>
+      <Lbl x={196} y={AXIS_Y + 20} size={10} fill={RAY_OUT}>r = {angle}°</Lbl>
+      <Pulses points={[a, P, b]} phase={phase} color={RAY} />
+    </>
+  );
+}
+
+function GlassScene({ angle, refracted, animating, phase = 0 }: { angle: number; refracted: number; animating: boolean; phase?: number }) {
+  const P: [number, number] = [180, 92];
+  const a = polar(P[0], P[1], 92, 90 + angle);
+  const b = polar(P[0], P[1], 120, 270 + refracted);
+  const weak = polar(P[0], P[1], 70, 90 - angle);
+  return (
+    <>
+      <rect x="30" y="92" width="300" height="110" fill="#dbeafe" opacity="0.7" />
+      <line x1="30" y1="92" x2="330" y2="92" stroke="#60a5fa" strokeWidth="2" />
+      <Lbl x={40} y={84} anchor="start" size={10} fill="#64748b">Air</Lbl>
+      <Lbl x={40} y={110} anchor="start" size={10} fill="#1d4ed8">Glass (n = 1.5)</Lbl>
+      <line x1="180" y1="16" x2="180" y2="204" stroke={AXIS} strokeDasharray="5 4" />
+      <Lbl x={184} y={22} anchor="start" size={9} fill="#64748b">normal</Lbl>
+      <line x1={a[0]} y1={a[1]} x2={P[0]} y2={P[1]} stroke={RAY} strokeWidth="2.5" markerEnd="url(#arr)" className={pulse(animating)} />
+      <line x1={P[0]} y1={P[1]} x2={b[0]} y2={b[1]} stroke={RAY_OUT} strokeWidth="2.5" markerEnd="url(#arr)" />
+      <line x1={P[0]} y1={P[1]} x2={weak[0]} y2={weak[1]} stroke={RAY} strokeWidth="1" strokeDasharray="3 3" opacity="0.5" />
+      <AngleArc cx={P[0]} cy={P[1]} r={28} from={90 + angle} to={90} color={RAY} />
+      <AngleArc cx={P[0]} cy={P[1]} r={36} from={270} to={270 + refracted} color={RAY_OUT} />
+      <Lbl x={166} y={58} anchor="end" size={10} fill={RAY}>i = {angle}°</Lbl>
+      <Lbl x={194} y={144} anchor="start" size={10} fill={RAY_OUT}>r = {refracted.toFixed(1)}°</Lbl>
+      <Lbl x={300} y={190} anchor="end" size={10} fill="#1d4ed8">bends toward the normal</Lbl>
+      {/* slower in glass: same time, shorter steps */}
+      {phase ? [0, 1, 2].map((i) => {
+        const f = (phase * 0.45 + i / 3) % 1;
+        const inAir = f < 0.45;
+        const [x, y] = inAir ? along([a, P], f / 0.45) : along([P, b], ((f - 0.45) / 0.55) * 0.75);
+        return <circle key={i} cx={x} cy={y} r="4" fill={inAir ? RAY : RAY_OUT} />;
+      }) : null}
+    </>
+  );
+}
+
+function LensScene({ u, f, animating, phase = 0 }: { u: number; f: number; animating: boolean; phase?: number }) {
+  const k = PX_PER_CM;
+  const h0 = 34;
+  const ox = LENS_X - u * k;
+  const tip: [number, number] = [ox, AXIS_Y - h0];
+  const atInfinity = Math.abs(u - f) < 0.25;
+  const v = atInfinity ? Infinity : (u * f) / (u - f); // real-is-positive form of 1/f = 1/v - 1/u
+  const m = atInfinity ? Infinity : -v / u;
+  const ix = LENS_X + v * k;
+  const iy = AXIS_Y - m * h0; // screen y grows downward: m < 0 (inverted) lands below the axis
+  const virtual = Number.isFinite(v) && v < 0;
+  const onCanvas = Number.isFinite(ix) && ix > 8 && ix < 352 && Math.abs(iy - AXIS_Y) < 104;
+  const F2: [number, number] = [LENS_X + f * k, AXIS_Y];
+  const lensTop: [number, number] = [LENS_X, AXIS_Y - h0];
+  const ray1End = extend(lensTop, F2, 354);
+  const center: [number, number] = [LENS_X, AXIS_Y];
+  const ray2End = extend(tip, center, 354);
+  return (
+    <>
+      <line x1="6" y1={AXIS_Y} x2="354" y2={AXIS_Y} stroke={AXIS} strokeWidth="1" />
+      <ellipse cx={LENS_X} cy={AXIS_Y} rx="9" ry="82" fill="#dbeafe" stroke="#60a5fa" strokeWidth="1.5" opacity="0.85" />
+      {[-2, -1, 1, 2].map((n) => {
+        const x = LENS_X + n * f * k;
+        if (x < 6 || x > 354) return null;
+        return (
+          <g key={n}>
+            <circle cx={x} cy={AXIS_Y} r="2.5" fill="#475569" />
+            <Lbl x={x} y={AXIS_Y + 14} size={9} fill="#475569">{Math.abs(n) === 2 ? "2F" : "F"}</Lbl>
+          </g>
+        );
+      })}
+      <line x1={ox} y1={AXIS_Y} x2={tip[0]} y2={tip[1]} stroke={SIGNATURE.green} strokeWidth="3" markerEnd="url(#arr)" />
+      <Lbl x={ox} y={AXIS_Y + 26} size={10} fill={SIGNATURE.green}>object</Lbl>
+      {/* Ray 1: parallel to the axis, then through the far focus. Ray 2: straight through the centre. */}
+      <line x1={tip[0]} y1={tip[1]} x2={lensTop[0]} y2={lensTop[1]} stroke={RAY} strokeWidth="2" className={pulse(animating)} />
+      <line x1={lensTop[0]} y1={lensTop[1]} x2={ray1End[0]} y2={ray1End[1]} stroke={RAY} strokeWidth="2" />
+      <line x1={tip[0]} y1={tip[1]} x2={ray2End[0]} y2={ray2End[1]} stroke={RAY} strokeWidth="2" opacity="0.85" />
+      <Pulses points={[tip, lensTop, ray1End]} phase={phase} color={RAY} count={2} speed={0.4} />
+      <Pulses points={[tip, ray2End]} phase={phase} color={RAY} count={2} speed={0.4} />
+      {virtual && onCanvas ? (
+        <>
+          <line x1={lensTop[0]} y1={lensTop[1]} x2={ix} y2={iy} stroke={RAY} strokeWidth="1.2" strokeDasharray="4 3" opacity="0.7" />
+          <line x1={tip[0]} y1={tip[1]} x2={ix} y2={iy} stroke={RAY} strokeWidth="1.2" strokeDasharray="4 3" opacity="0.7" />
+        </>
+      ) : null}
+      {onCanvas ? (
+        <>
+          <line
+            x1={ix}
+            y1={AXIS_Y}
+            x2={ix}
+            y2={iy}
+            stroke={RAY_OUT}
+            strokeWidth="3"
+            strokeDasharray={virtual ? "5 3" : undefined}
+            markerEnd="url(#arr)"
+          />
+          <Lbl x={ix} y={iy < AXIS_Y ? iy - 6 : iy + 14} size={10} fill={RAY_OUT}>image</Lbl>
+        </>
+      ) : (
+        <Lbl x={300} y={30} anchor="end" size={10} fill={RAY_OUT}>
+          {atInfinity ? "Rays leave parallel — no image" : "Image forms far off to the right"}
+        </Lbl>
+      )}
+    </>
+  );
+}
+
+export function lensImage(u: number, f: number) {
+  if (Math.abs(u - f) < 0.25) return { v: Infinity, m: Infinity, nature: "no image (rays leave parallel)" };
+  const v = (u * f) / (u - f);
+  const m = -v / u;
+  const kind = v > 0 ? "real" : "virtual";
+  const way = m < 0 ? "inverted" : "upright";
+  const size = Math.abs(Math.abs(m) - 1) < 0.05 ? "same size" : Math.abs(m) > 1 ? "magnified" : "smaller";
+  return { v, m, nature: `${kind}, ${way}, ${size}` };
+}
+
 const LightOpticsLab = tri(
-  ({ values, animating }) => {
-    const ang = values.angle ?? values.incident_angle ?? 45;
+  ({ values, animating, phase = 0 }) => {
+    const setup = opticsSetup(values);
+    const { values: m } = computeMotion("light-optics-bench", values);
+    const angle = Math.round(m.incident ?? 40);
+    const refr = (Math.asin(Math.sin((angle * Math.PI) / 180) / GLASS_N) * 180) / Math.PI;
     return (
-      <LabSvg>
-        <line x1="180" y1="180" x2="180" y2="40" stroke="#94a3b8" strokeWidth="3" />
-        <Lbl x={195} y={110}>Mirror</Lbl>
-        <line x1="60" y1="120" x2="180" y2="120" stroke="#e08a2b" strokeWidth="2" className={pulse(animating)} />
-        <line x1="180" y1="120" x2="260" y2="120" stroke="#e08a2b" strokeWidth="2" strokeDasharray="4 2" />
-        <Lbl x={100} y={115} size={9}>Incident {ang}°</Lbl>
-        <Lbl x={220} y={115} size={9}>Reflect {ang}°</Lbl>
+      <LabSvg viewBox="0 0 360 220">
+        {setup === 0 ? <MirrorScene angle={angle} animating={animating} phase={phase} /> : null}
+        {setup === 1 ? <GlassScene angle={angle} refracted={refr} animating={animating} phase={phase} /> : null}
+        {setup === 2 ? (
+          <LensScene u={values.object_distance ?? 30} f={values.focal_length ?? 10} animating={animating} phase={phase} />
+        ) : null}
       </LabSvg>
     );
   },
-  () => <LabSvg><Lbl x={180} y={110}>Light travels in straight lines (rays)</Lbl></LabSvg>,
   ({ values }) => {
+    const setup = opticsSetup(values);
+    // Wavefronts: same spacing in air, closer together where light slows down (glass / lens).
+    return (
+      <LabSvg>
+        {setup !== 0 ? <rect x="180" y="20" width="160" height="180" fill="#dbeafe" opacity="0.7" /> : null}
+        {[...Array(6)].map((_, i) => (
+          <line key={`a${i}`} x1={30 + i * 25} y1="40" x2={30 + i * 25} y2="180" stroke={RAY} strokeWidth="2" opacity="0.8" />
+        ))}
+        {[...Array(setup === 0 ? 0 : 9)].map((_, i) => (
+          <line key={`g${i}`} x1={190 + i * 17} y1="40" x2={190 + i * 17} y2="180" stroke={RAY_OUT} strokeWidth="2" opacity="0.8" />
+        ))}
+        {setup === 0 ? (
+          <>
+            <line x1="180" y1="30" x2="180" y2="190" stroke="#64748b" strokeWidth="3" />
+            <Lbl x={260} y={110} size={11} fill="#475569">Light bounces back at the same speed</Lbl>
+          </>
+        ) : (
+          <>
+            <Lbl x={95} y={200} size={10} fill={RAY}>air: fast, wide spacing</Lbl>
+            <Lbl x={265} y={200} size={10} fill={RAY_OUT}>glass: slower, waves bunch up</Lbl>
+          </>
+        )}
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const setup = opticsSetup(values);
     const { values: m } = computeMotion("light-optics-bench", values);
-    return <LabSvg><Sci eq="∠i = ∠r" note={`Incident ${m.incident ?? 45}° → Reflected ${m.reflected ?? 45}°`} /></LabSvg>;
+    if (setup === 0) {
+      return <LabSvg><Sci eq={`∠i = ∠r = ${m.incident ?? 40}°`} note="Angle of incidence equals angle of reflection, both measured from the normal." /></LabSvg>;
+    }
+    if (setup === 1) {
+      return <LabSvg><Sci eq={`sin i ÷ sin r = n = ${GLASS_N}`} note={`i = ${m.incident ?? 40}° gives r = ${(m.refracted ?? 25).toFixed(1)}° — light bends toward the normal in glass.`} /></LabSvg>;
+    }
+    const u = values.object_distance ?? 30;
+    const f = values.focal_length ?? 10;
+    const img = lensImage(u, f);
+    const vTxt = Number.isFinite(img.v) ? `${img.v > 0 ? "+" : ""}${img.v.toFixed(1)} cm` : "∞";
+    return (
+      <LabSvg>
+        <Sci eq="1/v − 1/u = 1/f" note={`u = −${u} cm, f = +${f} cm → v = ${vTxt}. Image: ${img.nature}.`} />
+      </LabSvg>
+    );
   },
 );
 
 // ─── circuit-builder ───────────────────────────────────────────────────────────
+// A real loop: cell → switch → bulb → back. Charges flow only when the switch is closed,
+// at a speed set by the current; the bulb's glow follows the current too.
+const LOOP: [number, number][] = [[70, 150], [70, 60], [290, 60], [290, 150], [70, 150]];
+
 const CircuitBuilderLab = tri(
-  ({ values, animating }) => {
-    const { values: m } = computeMotion("circuit-builder", values);
-    const glow = m.current > 0.3;
+  ({ values, phase = 0 }) => {
+    const on = Math.round(values.switch ?? 1) === 1;
+    const v = values.voltage ?? 6;
+    const r = Math.max(1, values.resistance ?? 6);
+    const current = on ? v / r : 0;
+    const glow = Math.min(1, current / 2);
     return (
       <LabSvg>
-        <rect x="40" y="80" width="35" height="35" fill="#334155" rx="4" /><Lbl x={57} y={102} size={9} fill="#fff">−</Lbl>
-        <rect x="285" y="80" width="35" height="35" fill="#334155" rx="4" /><Lbl x={302} y={102} size={9} fill="#fff">+</Lbl>
-        <path d="M75 97 H130 V70 H230 V97 H285" fill="none" stroke="#64748b" strokeWidth="3" />
-        <circle cx="180" cy="70" r="14" fill={glow && animating ? "#fde047" : "#fef3c7"} className={glow && animating ? "animate-pulse" : ""} />
-        <Lbl x={180} y={55}>Bulb</Lbl>
-        <Lbl x={180} y={150}>I = {m.current?.toFixed?.(2) ?? "—"} A</Lbl>
+        <polyline points={LOOP.map((p) => p.join(",")).join(" ")} fill="none" stroke="#64748b" strokeWidth="3" />
+        {/* cell */}
+        <rect x="58" y="92" width="24" height="34" fill="#fff" stroke="none" />
+        <line x1="60" y1="100" x2="80" y2="100" stroke="#1e293b" strokeWidth="3" />
+        <line x1="64" y1="112" x2="76" y2="112" stroke="#1e293b" strokeWidth="3" />
+        <Lbl x={44} y={110} size={10} anchor="end">{v} V</Lbl>
+        {/* switch on the bottom wire */}
+        <rect x="160" y="143" width="40" height="14" fill="#fff" />
+        <circle cx="162" cy="150" r="3" fill="#1e293b" />
+        <circle cx="198" cy="150" r="3" fill="#1e293b" />
+        <line x1="162" y1="150" x2={on ? 198 : 192} y2={on ? 150 : 132} stroke="#1e293b" strokeWidth="3" strokeLinecap="round" />
+        <Lbl x={180} y={176} size={10}>{on ? "switch closed" : "switch open — circuit broken"}</Lbl>
+        {/* bulb */}
+        <circle cx="180" cy="60" r={18 + glow * 14} fill="#fde047" opacity={glow * 0.45} />
+        <circle cx="180" cy="60" r="14" fill={glow > 0 ? `rgba(253, 224, 71, ${0.35 + glow * 0.65})` : "#f1f5f9"} stroke="#a16207" strokeWidth="1.5" />
+        <Lbl x={180} y={30} size={10}>bulb ({r} Ω)</Lbl>
+        {/* charges */}
+        {on && phase
+          ? Array.from({ length: 14 }, (_, i) => {
+              const [x, y] = along(LOOP, i / 14 + phase * current * 0.12);
+              return <circle key={i} cx={x} cy={y} r="3.5" fill={SIGNATURE.orange} />;
+            })
+          : null}
+        <Lbl x={180} y={206} size={11} fill={SIGNATURE.blue}>I = V ÷ R = {current.toFixed(2)} A</Lbl>
       </LabSvg>
     );
   },
-  ({ animating }) => (
-    <LabSvg>
-      <line x1="50" y1="110" x2="310" y2="110" stroke="#64748b" strokeWidth="4" />
-      {animating ? [...Array(10)].map((_, i) => (
-        <circle key={i} cx={60 + i * 25} cy="110" r="3" fill="#e08a2b" className="animate-pulse" />
-      )) : null}
-      <Lbl x={180} y={140}>Electron drift (conventional current opposite)</Lbl>
-    </LabSvg>
-  ),
+  ({ values, phase = 0 }) => {
+    const on = Math.round(values.switch ?? 1) === 1;
+    const current = on ? (values.voltage ?? 6) / Math.max(1, values.resistance ?? 6) : 0;
+    return (
+      <LabSvg>
+        <rect x="40" y="90" width="280" height="40" rx="20" fill="#e2e8f0" />
+        {Array.from({ length: 16 }, (_, i) => {
+          const x = 50 + ((((i / 16 + phase * current * 0.15) % 1) + 1) % 1) * 260;
+          return <circle key={i} cx={x} cy={110 + ((i % 3) - 1) * 9} r="4" fill={SIGNATURE.orange} />;
+        })}
+        <Lbl x={180} y={160} size={11}>{on ? "Electrons drift along the wire — more current, faster flow" : "No closed path, so the charges stay put"}</Lbl>
+      </LabSvg>
+    );
+  },
   ({ values }) => {
     const { values: m } = computeMotion("circuit-builder", values);
-    return <LabSvg><Sci eq="V = I × R" note={`P = ${m.power?.toFixed?.(2) ?? "—"} W`} /></LabSvg>;
+    return <LabSvg><Sci eq="V = I × R" note={`Power P = V × I = ${m.power?.toFixed?.(2) ?? "—"} W`} /></LabSvg>;
   },
 );
 
 // ─── magnet-field-visualizer ───────────────────────────────────────────────────
+// Compass needles around a bar magnet point along the field (from N round to S); they
+// fade with distance and strength. While playing, field "flow" dots run N → S.
+function dipoleAt(x: number, y: number): [number, number] {
+  const N: [number, number] = [140, 110];
+  const S: [number, number] = [220, 110];
+  const fx = (p: [number, number], sgn: number) => {
+    const dx = x - p[0];
+    const dy = y - p[1];
+    const r3 = Math.max(60, Math.hypot(dx, dy)) ** 3;
+    return [(sgn * dx) / r3, (sgn * dy) / r3];
+  };
+  const a = fx(N, 1);
+  const b = fx(S, -1);
+  return [a[0] + b[0], a[1] + b[1]];
+}
+
 const MagnetFieldLab = tri(
-  ({ values, animating }) => {
-    const { values: m } = computeMotion("magnet-field-visualizer", values);
+  ({ values, phase = 0 }) => {
+    const strength = (values.strength ?? 70) / 100;
+    const dist = values.distance ?? 3;
+    const reach = strength * (4 / Math.max(1, dist));
+    const needles: [number, number][] = [];
+    for (let gx = 40; gx <= 320; gx += 40) for (let gy = 30; gy <= 190; gy += 40) {
+      if (gx > 120 && gx < 240 && gy > 90 && gy < 130) continue;
+      needles.push([gx, gy]);
+    }
+    const flow: [number, number][][] = [-1, 1].flatMap((side) =>
+      [28, 52].map((h) => [[140, 110], [150, 110 - side * h], [210, 110 - side * h], [220, 110]] as [number, number][]),
+    );
     return (
       <LabSvg>
-        <rect x="120" y="90" width="120" height="40" fill="#c74440" rx="4" />
-        <rect x="120" y="90" width="60" height="40" fill="#2d70b3" />
-        <Lbl x={150} y={115} fill="#fff" size={10}>N</Lbl>
-        <Lbl x={210} y={115} fill="#fff" size={10}>S</Lbl>
-        {[0, 1, 2, 3].map((i) => (
-          <path key={i} d={`M${60 + i * 80} 50 Q180 ${30 + i * 15} ${300 - i * 80} 50`} fill="none" stroke="#6042a6" strokeWidth="1.5" className={animating ? "animate-pulse" : ""} />
+        {flow.map((path, k) => (
+          <g key={k}>
+            <path d={`M${path[0]} C${path[1]} ${path[2]} ${path[3]}`} fill="none" stroke="#c4b5fd" strokeWidth="1.2" strokeDasharray="3 4" />
+            {phase ? <circle r="3" fill="#7c3aed"><animateMotion dur="2.4s" repeatCount="indefinite" path={`M${path[0]} C${path[1]} ${path[2]} ${path[3]}`} /></circle> : null}
+          </g>
         ))}
-        <Lbl x={180} y={180}>Field: {m.field_strength?.toFixed?.(1) ?? "—"}</Lbl>
+        <rect x="140" y="95" width="40" height="30" fill={SIGNATURE.red} rx="3" />
+        <rect x="180" y="95" width="40" height="30" fill={SIGNATURE.blue} rx="3" />
+        <Lbl x={160} y={115} fill="#fff" size={12}>N</Lbl>
+        <Lbl x={200} y={115} fill="#fff" size={12}>S</Lbl>
+        {needles.map(([x, y], i) => {
+          const [bx, by] = dipoleAt(x, y);
+          const ang = Math.atan2(by, bx);
+          const near = Math.hypot(x - 180, y - 110);
+          const k = Math.max(0.12, Math.min(1, (reach * 90) / near));
+          const wobble = phase ? Math.sin(phase * 6 + i) * 0.08 * (1 - k) : 0;
+          const dx = Math.cos(ang + wobble) * 9;
+          const dy = Math.sin(ang + wobble) * 9;
+          return (
+            <g key={i} opacity={k}>
+              <line x1={x - dx} y1={y - dy} x2={x} y2={y} stroke={SIGNATURE.blue} strokeWidth="3" strokeLinecap="round" />
+              <line x1={x} y1={y} x2={x + dx} y2={y + dy} stroke={SIGNATURE.red} strokeWidth="3" strokeLinecap="round" />
+            </g>
+          );
+        })}
+        <Lbl x={180} y={212} size={10} fill="#475569">Compass red tips follow the field — faint needles mean a weak field</Lbl>
       </LabSvg>
     );
   },
-  () => <LabSvg><Lbl x={180} y={110}>Magnetic domains aligned in material</Lbl></LabSvg>,
-  ({ values }) => <LabSvg><Sci eq="B ∝ 1/d²" note={`Distance ${values.distance ?? 3} cm`} /></LabSvg>,
+  () => (
+    <LabSvg>
+      {Array.from({ length: 12 }, (_, i) => (
+        <g key={i} transform={`translate(${60 + (i % 6) * 48} ${70 + Math.floor(i / 6) * 60})`}>
+          <rect x="-16" y="-12" width="32" height="24" fill="#f1f5f9" stroke="#cbd5e1" />
+          <line x1="-10" y1="0" x2="10" y2="0" stroke={SIGNATURE.red} strokeWidth="3" markerEnd="url(#arr)" />
+        </g>
+      ))}
+      <Lbl x={180} y={200} size={11}>Inside a magnet, tiny domains all point the same way</Lbl>
+    </LabSvg>
+  ),
+  ({ values }) => <LabSvg><Sci eq="Field gets weaker with distance" note={`Strength ${values.strength ?? 70}% at distance ${values.distance ?? 3}`} /></LabSvg>,
 );
 
 // ─── microscope-lab ────────────────────────────────────────────────────────────
@@ -711,73 +1091,124 @@ const ElectrolysisLab = tri(
 );
 
 // ─── force-pressure-lab ──────────────────────────────────────────────────────────
+// A block on sand: the same push over a smaller area presses it in deeper.
 const ForcePressureLab = tri(
-  ({ values, animating }) => {
-    const { values: m } = computeMotion("force-pressure-lab", values);
-    const area = values.area ?? 10;
+  ({ values, phase = 0 }) => {
     const force = values.force ?? 20;
+    const area = values.area ?? 100;
+    const p = force / Math.max(1, area);
+    const w = 30 + (Math.min(500, area) / 500) * 190;
+    const depth = Math.min(34, 3 + p * 22) * (phase ? Math.min(1, 0.6 + 0.4 * Math.sin(Math.min(phase, 1) * Math.PI / 2)) : 1);
+    const top = 132 + depth - 40;
+    const arrow = 18 + Math.min(70, force / 3);
     return (
       <LabSvg>
-        <rect x="120" y="130" width="120" height="20" fill="#94a3b8" />
-        <rect x="140" y="90" width={area * 4} height="40" fill={SIGNATURE.blue} className={animating ? "animate-pulse" : ""} />
-        <Lbl x={180} y={115}>Block</Lbl>
-        <path d="M180 50 L180 85" stroke="#c74440" strokeWidth="3" markerEnd="url(#arr)" />
-        <Lbl x={195} y={70}>F = {force} N</Lbl>
-        <Lbl x={180} y={175}>P = {m.pressure?.toFixed?.(1) ?? "—"} Pa</Lbl>
+        <rect x="30" y="132" width="300" height="70" fill="#fde68a" />
+        <path d={`M${180 - w / 2 - 6} 132 Q${180 - w / 2} ${132 + depth} ${180 - w / 2 + 4} ${132 + depth} H${180 + w / 2 - 4} Q${180 + w / 2} ${132 + depth} ${180 + w / 2 + 6} 132`} fill="#f59e0b" opacity="0.35" />
+        <rect x={180 - w / 2} y={top} width={w} height="40" rx="4" fill={SIGNATURE.blue} />
+        <Lbl x={180} y={top + 25} fill="#fff" size={11}>{area} cm²</Lbl>
+        <line x1="180" y1={top - arrow - 4} x2="180" y2={top - 4} stroke={SIGNATURE.red} strokeWidth={2 + force / 60} markerEnd="url(#arr)" />
+        <Lbl x={192} y={top - arrow / 2} anchor="start" size={11} fill={SIGNATURE.red}>{force} N</Lbl>
+        <Lbl x={340} y={132 + depth} anchor="end" size={10} fill="#92400e">sinks {depth.toFixed(0)} mm</Lbl>
+        <Lbl x={180} y={214} size={11} fill={SIGNATURE.blue}>Pressure = Force ÷ Area = {p.toFixed(2)} N/cm²</Lbl>
       </LabSvg>
     );
   },
-  () => <LabSvg><Lbl x={180} y={110}>Force spreads over contact area</Lbl></LabSvg>,
   ({ values }) => {
-    const { values: m } = computeMotion("force-pressure-lab", values);
-    return <LabSvg><Sci eq="P = F/A" note={`a = ${m.acceleration?.toFixed?.(2) ?? "—"} m/s² (F=ma)`} /></LabSvg>;
+    const p = (values.force ?? 20) / Math.max(1, values.area ?? 100);
+    const n = 9;
+    return (
+      <LabSvg>
+        <rect x="60" y="80" width="240" height="30" fill={SIGNATURE.blue} rx="4" />
+        {Array.from({ length: n }, (_, i) => (
+          <line key={i} x1={75 + i * 26} y1="112" x2={75 + i * 26} y2={118 + Math.min(70, p * 60)} stroke={SIGNATURE.red} strokeWidth="2" markerEnd="url(#arr)" />
+        ))}
+        <Lbl x={180} y={210} size={11}>Each arrow is the push on 1 cm² — longer arrows mean more pressure</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const p = (values.force ?? 20) / Math.max(1, values.area ?? 100);
+    return <LabSvg><Sci eq="P = F ÷ A" note={`${values.force ?? 20} N ÷ ${values.area ?? 100} cm² = ${p.toFixed(2)} N/cm²`} /></LabSvg>;
   },
 );
 
 // ─── sound-wave-lab ────────────────────────────────────────────────────────────────
+// A travelling wave: frequency sets how bunched the waves are (pitch), amplitude their height
+// (loudness). The inside view shows air particles squeezing and spreading.
 const SoundWaveLab = tri(
-  ({ values, animating }) => {
+  ({ values, phase = 0 }) => {
     const freq = values.frequency ?? 440;
-    const amp = values.amplitude ?? 50;
-    const pts = Array.from({ length: 40 }, (_, i) => {
-      const x = 40 + i * 7;
-      const y = 110 + Math.sin(i * freq / 200) * (amp / 3);
-      return `${x},${y}`;
+    const amp = (values.amplitude ?? 50) / 100;
+    const k = freq / 1400;
+    const pts = Array.from({ length: 141 }, (_, i) => {
+      const x = 40 + i * 2;
+      const y = 110 - Math.sin(i * k * 2 - phase * 6) * 70 * amp;
+      return `${x},${y.toFixed(1)}`;
     }).join(" ");
     return (
       <LabSvg>
-        <polyline points={pts} fill="none" stroke={SIGNATURE.blue} strokeWidth="2" className={animating ? "animate-pulse" : ""} />
-        <Lbl x={180} y={40}>Waveform</Lbl>
-        <Lbl x={180} y={190}>f = {freq} Hz | A = {amp}</Lbl>
+        <line x1="40" y1="110" x2="322" y2="110" stroke="#cbd5e1" />
+        <polyline points={pts} fill="none" stroke={SIGNATURE.blue} strokeWidth="2.5" />
+        <Lbl x={180} y={24} size={11}>{freq < 350 ? "low pitch" : freq > 550 ? "high pitch" : "medium pitch"} · {amp > 0.7 ? "loud" : amp < 0.3 ? "soft" : "medium loudness"}</Lbl>
+        <Lbl x={180} y={206} size={11} fill="#475569">f = {Math.round(freq)} Hz, wavelength ≈ {(34300 / freq).toFixed(0)} cm</Lbl>
       </LabSvg>
     );
   },
-  () => <LabSvg><Lbl x={180} y={110}>Compressions &amp; rarefactions in medium</Lbl></LabSvg>,
-  ({ values }) => {
-    const { values: m } = computeMotion("sound-wave-lab", values);
-    return <LabSvg><Sci eq="v = f × λ" note={`λ = ${m.wavelength?.toFixed?.(3) ?? "—"} m`} /></LabSvg>;
+  ({ values, phase = 0 }) => {
+    const freq = values.frequency ?? 440;
+    const amp = (values.amplitude ?? 50) / 100;
+    return (
+      <LabSvg>
+        {Array.from({ length: 34 }, (_, i) => {
+          const x0 = 30 + i * 9;
+          const x = x0 + Math.sin(i * (freq / 1400) * 2 - phase * 6) * 7 * amp;
+          return [0, 1, 2, 3, 4].map((r) => <circle key={`${i}-${r}`} cx={x} cy={70 + r * 20} r="2.6" fill={SIGNATURE.blue} />);
+        })}
+        <Lbl x={180} y={190} size={11}>Air particles squeeze together (compressions) and spread out (rarefactions)</Lbl>
+      </LabSvg>
+    );
   },
+  ({ values }) => <LabSvg><Sci eq="speed = frequency × wavelength" note={`343 m/s = ${Math.round(values.frequency ?? 440)} Hz × ${(343 / (values.frequency ?? 440)).toFixed(2)} m`} /></LabSvg>,
 );
 
 // ─── solar-system-3d ───────────────────────────────────────────────────────────────
+// Inner planets on their orbits; inner ones go round faster (Kepler). Moon circles Earth.
+const PLANETS = [
+  { name: "Mercury", r: 34, size: 3.5, days: 88, color: "#a8a29e" },
+  { name: "Venus", r: 54, size: 5, days: 225, color: "#fbbf24" },
+  { name: "Earth", r: 76, size: 5.5, days: 365, color: SIGNATURE.blue },
+  { name: "Mars", r: 98, size: 4.5, days: 687, color: SIGNATURE.red },
+];
+
 const SolarSystemLab = tri(
-  ({ animating }) => (
-    <LabSvg>
-      <circle cx="180" cy="110" r="25" fill="#fde047" className={pulse(animating)} />
-      <Lbl x={180} y={115}>Sun</Lbl>
-      <ellipse cx="180" cy="110" rx="90" ry="45" fill="none" stroke="#94a3b8" strokeDasharray="4 4" />
-      <circle cx="270" cy="110" r="10" fill="#2d70b3" className={animating ? "animate-spin" : ""} style={{ transformOrigin: "270px 110px", animationDuration: "8s" }} />
-      <Lbl x={270} y={95} size={9}>Earth</Lbl>
-      <circle cx="120" cy="110" r="6" fill="#c74440" />
-      <Lbl x={120} y={100} size={9}>Mars</Lbl>
-      <Lbl x={180} y={200} size={10}>Not to true scale</Lbl>
-    </LabSvg>
-  ),
-  () => <LabSvg><Lbl x={180} y={110}>Gravity keeps planets in orbit</Lbl></LabSvg>,
-  ({ values }) => {
-    const { values: m } = computeMotion("solar-system-3d", values);
-    return <LabSvg><Sci eq="F = GMm/r²" note={`Orbital period ≈ ${m.period?.toFixed?.(1) ?? "—"} (relative)`} /></LabSvg>;
+  ({ values, phase = 0 }) => {
+    const speed = values.speed ?? 3;
+    const yearsShown = phase * speed * 0.08;
+    return (
+      <LabSvg>
+        <circle cx="180" cy="110" r="16" fill="#fde047" stroke="#f59e0b" />
+        {PLANETS.map((p, i) => {
+          const a = -Math.PI / 2 + yearsShown * (365 / p.days) * 2 * Math.PI + i;
+          const x = 180 + p.r * Math.cos(a);
+          const y = 110 + p.r * 0.62 * Math.sin(a);
+          return (
+            <g key={p.name}>
+              <ellipse cx="180" cy="110" rx={p.r} ry={p.r * 0.62} fill="none" stroke="#cbd5e1" strokeDasharray="3 4" />
+              <circle cx={x} cy={y} r={p.size} fill={p.color} />
+              {p.name === "Earth" ? (
+                <circle cx={x + 11 * Math.cos(yearsShown * 13 * 2 * Math.PI)} cy={y + 11 * Math.sin(yearsShown * 13 * 2 * Math.PI)} r="2" fill="#64748b" />
+              ) : null}
+              <Lbl x={x} y={y - p.size - 4} size={9}>{p.name}</Lbl>
+            </g>
+          );
+        })}
+        <Lbl x={180} y={212} size={10} fill="#475569">{phase ? `About ${yearsShown.toFixed(1)} Earth years shown` : "Not to scale — press Play to set them moving"}</Lbl>
+      </LabSvg>
+    );
   },
+  () => <LabSvg><Lbl x={180} y={110}>The Sun's gravity pulls each planet, bending its path into an orbit</Lbl></LabSvg>,
+  () => <LabSvg><Sci eq="Closer to the Sun → shorter year" note="Mercury 88 days · Venus 225 · Earth 365 · Mars 687" /></LabSvg>,
 );
 
 // ─── molecule-builder-3d (CPK colors) ───────────────────────────────────────────

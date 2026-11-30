@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import type { ExperimentSpec, ExperimentViewMode } from "@/types/science-experiment";
 import { EXPERIMENT_VIEW_LABELS, canonicalizeExperimentType } from "@/types/science-experiment";
 import { buildVariableMap, evaluateFormula, formatCalcValue } from "@/components/math-lesson/formula-utils";
-import { PALETTES, SIGNATURE } from "@/components/math-lesson/design-tokens";
+import { PALETTES } from "@/components/math-lesson/design-tokens";
 import { subjectAccent } from "./science-tokens";
 import { LabChrome } from "./lab-chrome";
 import { SCIENCE_LAB_RENDERERS } from "./labs/science-labs";
+import { GuidedPlayBar, useGuidedPlay } from "@/components/interactive/guided-play";
+import { discreteKeysFor, scienceSteps } from "./play-scripts";
 import {
   computeMotion,
   defaultSliderValues,
@@ -28,13 +30,6 @@ function studentViewBlurb(text?: string): string | undefined {
   return text;
 }
 
-function isPlayAction(action?: string) {
-  return /^(animate|play|start|run)$/i.test((action ?? "").trim());
-}
-
-function isResetAction(action?: string) {
-  return /^(reset|stop|clear)$/i.test((action ?? "").trim());
-}
 
 interface Props {
   spec: ExperimentSpec;
@@ -43,7 +38,6 @@ interface Props {
 export function ScienceInteractiveExperiment({ spec }: Props) {
   const [values, setValues] = useState<Record<string, number>>(() => defaultSliderValues(spec));
   const [view, setView] = useState<ExperimentViewMode>("realWorld");
-  const [animating, setAnimating] = useState(false);
   const [observation, setObservation] = useState("");
   const animTimer = useRef<number | null>(null);
 
@@ -56,32 +50,37 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
     () => JSON.stringify((spec.sliders ?? []).map((s) => [s.id, s.default, s.min, s.max, s.step])),
     [spec.sliders],
   );
+  // The tour is built from the values the lab opened with (e.g. the lens setup the question asked about).
+  const steps = useMemo(
+    () => scienceSteps(spec, { ...defaultSliderValues(spec), ...values }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild when the setup changes, not every slider tick
+    [spec, values.setup, values.mode],
+  );
+  const player = useGuidedPlay({
+    steps,
+    values,
+    setValues: (next) => setValues(next),
+    discreteKeys: discreteKeysFor(spec),
+  });
+  const animating = player.playing && !player.paused;
+
   useEffect(() => {
     setValues(defaultSliderValues(spec));
-    setAnimating(false);
+    player.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when type/slider shape changes
   }, [spec.experimentType, sliderKey]);
 
+  const stopPlayer = player.stop;
   const onChange = useCallback((id: string, v: number) => {
+    stopPlayer(); // the student took over
     setValues((prev) => ({ ...prev, [id]: v }));
-  }, []);
+  }, [stopPlayer]);
 
   const onReset = useCallback(() => {
     if (animTimer.current != null) window.clearTimeout(animTimer.current);
+    stopPlayer();
     setValues(defaultSliderValues(spec));
-    setAnimating(false);
-  }, [spec]);
-
-  const onAnimate = useCallback(() => {
-    setView("realWorld");
-    setAnimating(false);
-    // Force a fresh SMIL/CSS cycle on the next paint
-    window.requestAnimationFrame(() => {
-      setAnimating(true);
-      if (animTimer.current != null) window.clearTimeout(animTimer.current);
-      animTimer.current = window.setTimeout(() => setAnimating(false), 4000);
-    });
-  }, []);
+  }, [spec, stopPlayer]);
 
   useEffect(() => () => {
     if (animTimer.current != null) window.clearTimeout(animTimer.current);
@@ -107,7 +106,7 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
   const viewDesc = studentViewBlurb(viewSpec?.description ?? viewSpec?.narration);
 
   const motionEntries = Object.entries(motion.values).filter(
-    ([k]) => !/^(r0|infection_rate|mode|chance_of_spread)$/i.test(k),
+    ([k]) => !/^(r0|infection_rate|mode|setup|chance_of_spread)$/i.test(k),
   );
 
   const isDisease = canonType === "disease-transmission-simulator";
@@ -147,10 +146,22 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
           view={view}
           values={values}
           animating={animating}
+          phase={player.phase}
           colorHint={motion.colorHint}
           onObservation={setObservation}
         />
       </LabChrome>
+
+      <GuidedPlayBar
+        player={player}
+        steps={steps}
+        accent={accent}
+        idleHint={
+          steps.length
+            ? `Press Play to watch ${steps.length} key moments, then move the controls yourself.`
+            : undefined
+        }
+      />
 
       {isDisease ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
@@ -198,8 +209,43 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
         </div>
       ) : (spec.sliders ?? []).length > 0 ? (
         <div className="space-y-3">
-          {spec.sliders!.map((s) => {
+          {spec.sliders!.filter((s) => sliderVisible(s, values)).map((s) => {
             const raw = Number(values[s.id] ?? s.default ?? s.min ?? 0);
+            if (s.choices && s.choices.length > 1) {
+              const current = Math.round(raw);
+              return (
+                <div key={s.id} className="space-y-1.5">
+                  <p className="text-xs font-medium" style={{ color: CANVAS.text }} id={`lab-${s.id}`}>
+                    {s.label}
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby={`lab-${s.id}`}
+                    className="grid gap-2"
+                    style={{ gridTemplateColumns: `repeat(${Math.min(s.choices.length, 3)}, minmax(0, 1fr))` }}
+                  >
+                    {s.choices.map((label, i) => {
+                      const on = current === i;
+                      return (
+                        <Button
+                          key={label}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          size="sm"
+                          variant={on ? "default" : "outline"}
+                          className={cn("h-9 text-xs", on && "text-white")}
+                          style={on ? { background: accent, borderColor: accent } : { borderColor: CANVAS.gridLine }}
+                          onClick={() => onChange(s.id, i)}
+                        >
+                          {label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
             const min = Number(s.min ?? 0);
             const max = Number(s.max ?? 100);
             const step = Number(s.step ?? 1) || 1;
@@ -208,7 +254,7 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
                 <div className="flex justify-between text-xs font-medium" style={{ color: CANVAS.text }}>
                   <span>{s.label}</span>
                   <span className="tabular-nums font-semibold" style={{ color: accent }}>
-                    {raw}
+                    {step >= 1 ? Math.round(raw) : Math.round(raw * 10) / 10}
                     {s.unit ? ` ${s.unit}` : ""}
                   </span>
                 </div>
@@ -247,37 +293,25 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        {(spec.buttons ?? [
-          { id: "play", label: "Play", action: "animate" },
-          { id: "reset", label: "Reset", action: "reset" },
-        ]).map((b) => {
-          const play = isPlayAction(b.action) || (!b.action && /play|animate/i.test(b.label ?? b.id));
-          const reset = isResetAction(b.action) || (!play && /reset/i.test(b.label ?? b.id));
-          return (
-            <Button
-              key={b.id}
-              type="button"
-              size="sm"
-              variant={play ? "default" : "outline"}
-              className={cn("h-8 gap-1.5", play && "text-white")}
-              style={play ? { background: SIGNATURE.orange, borderColor: SIGNATURE.orange } : undefined}
-              onClick={() => {
-                if (play) onAnimate();
-                else if (reset) onReset();
-              }}
-            >
-              {play ? <Play className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
-              {b.label}
-            </Button>
-          );
-        })}
+        <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5" onClick={onReset}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset
+        </Button>
       </div>
 
-      {spec.hypothesisPrompt ? (
+      {spec.hypothesisPrompt && !/what do you predict will change when you move the slider/i.test(spec.hypothesisPrompt) ? (
         <p className="text-sm" style={{ color: CANVAS.muted }}>
           Try this: {spec.hypothesisPrompt}
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** A control with `visibleWhen` only shows while the named control has one of those values. */
+function sliderVisible(s: { visibleWhen?: Record<string, number[]> }, values: Record<string, number>): boolean {
+  if (!s.visibleWhen) return true;
+  return Object.entries(s.visibleWhen).every(([id, allowed]) =>
+    allowed.some((a) => Math.round(Number(values[id] ?? 0)) === Math.round(a)),
   );
 }

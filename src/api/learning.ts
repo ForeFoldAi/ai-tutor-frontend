@@ -125,11 +125,32 @@ export async function completeLearningChapter(
   });
 }
 
+/** Where in the textbook an answer came from (section and/or PDF page, 1-based). */
+export interface TutorSourceApi {
+  section_number?: string | null;
+  section_title?: string | null;
+  page?: number | null;
+}
+
+/** Rich answer parts kept with a saved message so a resumed chat looks like it did live. */
+export interface TutorChatExtrasApi {
+  related_images?: unknown[];
+  math_lesson?: unknown;
+  science_experiment?: unknown;
+  continue_part?: number;
+  continue_parts?: number;
+  sources?: TutorSourceApi[];
+  grounded?: boolean;
+  is_error?: boolean;
+  channel?: "text" | "voice";
+}
+
 export interface TutorChatMessageApi {
   id: string;
   role: "user" | "assistant";
   content: string;
   created_at?: string | null;
+  extras?: TutorChatExtrasApi | null;
 }
 
 export interface TutorChatThreadApi {
@@ -160,6 +181,9 @@ export async function saveTutorChapterChat(
     thread_id?: string;
     active_thread_id?: string;
     new_thread?: boolean;
+    delete_thread_id?: string;
+    rename_thread_id?: string;
+    rename_title?: string;
   }
 ): Promise<TutorChatApi> {
   return apiFetch<TutorChatApi>(`/auth/student/learning/chapters/${chapterId}/chat`, {

@@ -77,8 +77,16 @@ const FALLBACK_CONFIG: SubjectConfig = {
   cardBg: "bg-primary/10",
 };
 
+/** Uploaded names carry the book ("Science - Curiosity", "Social - Part-I"): match the subject part. */
 function getSubjectConfig(name: string) {
-  return SUBJECT_CONFIG[name] ?? FALLBACK_CONFIG;
+  if (SUBJECT_CONFIG[name]) return SUBJECT_CONFIG[name];
+  const n = (name || "").toLowerCase();
+  if (n.startsWith("math")) return SUBJECT_CONFIG.Mathematics;
+  if (n.startsWith("science")) return SUBJECT_CONFIG.Science;
+  if (n.startsWith("english")) return SUBJECT_CONFIG.English;
+  if (n.startsWith("social")) return SUBJECT_CONFIG["Social Studies"] ?? FALLBACK_CONFIG;
+  if (n.startsWith("computer")) return SUBJECT_CONFIG.Computer;
+  return FALLBACK_CONFIG;
 }
 
 function topicLabel(subject: LearningSubjectApi): string {

@@ -38,9 +38,17 @@ export async function sendStudentAssistantMessage(
   });
 }
 
+/** A live web result the answer used (free mode, time-sensitive questions). */
+export interface WebSource {
+  n: number;
+  title: string;
+  url: string;
+  site: string;
+}
+
 export async function streamStudentAssistantMessage(
   query: string,
-  handlers: { onToken: (chunk: string) => void },
+  handlers: { onToken: (chunk: string) => void; onSources?: (sources: WebSource[]) => void },
   conversationHistory?: ConversationTurn[],
   agentMode: AskAiTutorMode = "free",
   imageIds?: string[],
@@ -76,8 +84,12 @@ export async function streamStudentAssistantMessage(
     for (const line of lines) {
       if (!line.trim()) continue;
       try {
-        const evt = JSON.parse(line) as { type: string; content?: string };
+        const evt = JSON.parse(line) as { type: string; content?: string; sources?: WebSource[] };
         if (evt.type === "token" && evt.content) handlers.onToken(evt.content);
+        if (evt.type === "sources" && Array.isArray(evt.sources)) {
+          // Only real web links reach the page.
+          handlers.onSources?.(evt.sources.filter((x) => /^https?:\/\//.test(x.url)));
+        }
         if (evt.type === "error" && evt.content) throw new Error(evt.content);
       } catch (e) {
         if (e instanceof Error && e.message && !e.message.includes("JSON")) throw e;

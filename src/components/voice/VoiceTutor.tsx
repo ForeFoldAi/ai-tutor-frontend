@@ -151,7 +151,10 @@ export function VoiceTutor({
   onInterrupt,
   onEnd,
   onSendText,
+  micless = false,
 }: {
+  /** Session is running without a microphone (typing only). */
+  micless?: boolean;
   subject: string;
   state: VoiceState;
   error: string;
@@ -314,7 +317,11 @@ export function VoiceTutor({
 
           {live && transcript.length === 0 && !showThinking ? (
             <div className="flex flex-col items-center justify-center text-center py-8 px-4">
-              <p className="text-sm text-muted-foreground">Your tutor is ready — ask your question out loud.</p>
+              <p className="text-sm text-muted-foreground">
+                {micless
+                  ? "Your tutor is ready — type your question below."
+                  : "Your tutor is ready — ask your question out loud."}
+              </p>
             </div>
           ) : null}
 

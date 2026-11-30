@@ -1,5 +1,6 @@
-import { type ReactNode, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Expand, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { MSG } from "@/lib/student-messages";
 import { API_BASE } from "@/api";
@@ -392,11 +393,13 @@ function TextbookFigureCard({
   idx,
   token,
   count,
+  onOpen,
 }: {
   img: RelatedTextbookImage;
   idx: number;
   token?: string | null;
   count: number;
+  onOpen?: () => void;
 }) {
   const [loaded, setLoaded] = useState(false);
   // Keyed by src: the token refresh rewrites the URL, which must clear a stale failure.
@@ -418,7 +421,22 @@ function TextbookFigureCard({
       )}
       aria-label={showCaptionRow ? displayFigureCaption(img, idx) : undefined}
     >
-      <div className="bg-muted/30 p-2 flex items-center justify-center min-h-[120px] relative">
+      <button
+        type="button"
+        onClick={onOpen}
+        disabled={!onOpen || failed || !loaded}
+        aria-label={`Open ${displayFigureCaption(img, idx) || "figure"} full size`}
+        className="group bg-muted/30 p-2 flex items-center justify-center min-h-[120px] relative w-full cursor-zoom-in disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+      >
+        {loaded && !failed && onOpen ? (
+          <span
+            className="absolute right-2 top-2 z-[2] inline-flex items-center gap-1 rounded-md bg-background/90 px-1.5 py-1 text-[11px] font-medium text-foreground shadow-sm ring-1 ring-border/60 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100 transition-opacity"
+            aria-hidden
+          >
+            <Expand className="h-3 w-3" />
+            Enlarge
+          </span>
+        ) : null}
         {!loaded && !failed ? (
           <div
             className="absolute inset-2 rounded-lg bg-muted/50 animate-pulse"
@@ -447,7 +465,7 @@ function TextbookFigureCard({
             <span>Figure unavailable</span>
           </div>
         )}
-      </div>
+      </button>
       <figcaption className="px-3 py-2.5 text-xs text-foreground/90 leading-relaxed border-t border-border/50 space-y-1">
         {showCaptionRow ? (
           <p className="whitespace-normal break-words">
@@ -525,6 +543,7 @@ function TextbookImageGallery({
     if (!img.url) return true;
     return images.findIndex((o) => o.url === img.url) === idx;
   });
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
   if (unique.length === 0) return null;
 
   return (
@@ -534,10 +553,128 @@ function TextbookImageGallery({
     >
       <div className={imageGalleryLayoutClass(unique.length)}>
         {unique.map((img, idx) => (
-          <TextbookFigureCard key={`${img.url || "fig"}-${idx}`} img={img} idx={idx} token={token} count={unique.length} />
+          <TextbookFigureCard
+            key={`${img.url || "fig"}-${idx}`}
+            img={img}
+            idx={idx}
+            token={token}
+            count={unique.length}
+            onOpen={() => setOpenIdx(idx)}
+          />
         ))}
       </div>
+      <FigureViewer
+        images={unique}
+        index={openIdx}
+        token={token}
+        onIndex={setOpenIdx}
+      />
     </div>
+  );
+}
+
+/** Full-size textbook figure: fit-to-screen or actual size (tall maps stay readable). */
+function FigureViewer({
+  images,
+  index,
+  token,
+  onIndex,
+}: {
+  images: RelatedTextbookImage[];
+  index: number | null;
+  token?: string | null;
+  onIndex: (i: number | null) => void;
+}) {
+  const [actual, setActual] = useState(false);
+  const open = index != null && index >= 0 && index < images.length;
+  const img = open ? images[index] : null;
+  const many = images.length > 1;
+
+  useEffect(() => setActual(false), [index]);
+
+  const step = useCallback(
+    (d: number) => {
+      if (index == null) return;
+      onIndex((index + d + images.length) % images.length);
+    },
+    [index, images.length, onIndex],
+  );
+
+  useEffect(() => {
+    if (!open || !many) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") step(1);
+      else if (e.key === "ArrowLeft") step(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, many, step]);
+
+  if (!img) return null;
+  const label = figureNumberLabel(img);
+  const caption = figureCaptionText(img, index ?? 0);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onIndex(null)}>
+      <DialogContent className="max-w-[min(96vw,1100px)] w-full p-0 gap-0 overflow-hidden">
+        <div
+          className={cn(
+            "bg-muted/40 flex justify-center",
+            actual ? "max-h-[72vh] overflow-auto items-start" : "items-center",
+          )}
+        >
+          <img
+            src={textbookImageSrc(img.url, token)}
+            alt={caption || label || "Textbook figure"}
+            className={cn("block", actual ? "max-w-none" : "max-h-[72vh] w-auto max-w-full object-contain")}
+          />
+        </div>
+        <div className="flex flex-wrap items-start gap-3 border-t px-4 py-3 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="text-sm font-semibold leading-snug">
+              {label ? <span>{label}</span> : null}
+              {label && caption ? <span className="font-normal text-muted-foreground"> — </span> : null}
+              {caption ? <span className="font-normal">{caption}</span> : null}
+              {!label && !caption ? "Textbook figure" : null}
+            </DialogTitle>
+            <DialogDescription className="mt-0.5 text-xs">
+              {img.page != null ? `Page ${img.page} of your textbook` : "From your textbook"}
+              {many ? ` · ${(index ?? 0) + 1} of ${images.length}` : ""}
+            </DialogDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActual((a) => !a)}
+              className="h-8 rounded-md border px-3 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-pressed={actual}
+            >
+              {actual ? "Fit to screen" : "Actual size"}
+            </button>
+            {many ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => step(-1)}
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-md border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label="Previous figure"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => step(1)}
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-md border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label="Next figure"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

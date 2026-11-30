@@ -31,6 +31,8 @@ import {
   ArrowLeft,
   History,
   CheckCircle2,
+  BookOpen,
+  Pencil,
 } from "lucide-react";
 import { useAuthStore } from "@/lib/auth-store";
 import { getHttpApiBase, getVoiceHttpBase } from "@/lib/api-base";
@@ -56,7 +58,16 @@ import {
 } from "@/lib/tutor-greeting";
 import { chapterSelectionPath } from "@/lib/tutor-chapter-nav";
 import { useStudySession } from "@/hooks/use-study-session";
-import { completeLearningChapter, getTutorChapterChat, saveTutorChapterChat, type TutorChatApi } from "@/api/learning";
+import {
+  completeLearningChapter,
+  getTutorChapterChat,
+  saveTutorChapterChat,
+  type TutorChatApi,
+  type TutorChatExtrasApi,
+  type TutorChatMessageApi,
+  type TutorSourceApi,
+} from "@/api/learning";
+import { toast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
 import { STUDENT_DASHBOARD_KEY } from "@/hooks/use-student-dashboard";
@@ -75,7 +86,47 @@ interface Message {
   /** Long chapter taught in parts: the next part the Continue button asks for. */
   continuePart?: number;
   continueParts?: number;
+  /** Textbook sections / pages the answer was built from. */
+  sources?: TutorSourceApi[];
+  /** false = nothing relevant was found in the chapter for this answer. */
+  grounded?: boolean;
+  /** Failure / stopped placeholder: never sent back to the tutor as history. */
+  isError?: boolean;
+  channel?: "text" | "voice";
 }
+
+function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
+  const x: TutorChatExtrasApi = {};
+  if (m.relatedImages?.length) x.related_images = m.relatedImages;
+  if (m.mathLesson) x.math_lesson = m.mathLesson;
+  if (m.scienceExperiment) x.science_experiment = m.scienceExperiment;
+  if (m.continuePart) x.continue_part = m.continuePart;
+  if (m.continueParts) x.continue_parts = m.continueParts;
+  if (m.sources?.length) x.sources = m.sources;
+  if (typeof m.grounded === "boolean") x.grounded = m.grounded;
+  if (m.isError) x.is_error = true;
+  if (m.channel) x.channel = m.channel;
+  return Object.keys(x).length ? x : undefined;
+}
+
+function toApiMessage(m: Message): TutorChatMessageApi {
+  return {
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    created_at: m.timestamp.toISOString(),
+    extras: extrasFromMessage(m) ?? null,
+  };
+}
+
+function sourceLabel(src: TutorSourceApi): string {
+  const sec = [src.section_number, src.section_title].filter(Boolean).join(" ");
+  if (sec && src.page) return `${sec} · p. ${src.page}`;
+  return sec || (src.page ? `Page ${src.page}` : "");
+}
+
+/** Placeholder texts that are not real answers (also from chats saved before is_error existed). */
+const NON_ANSWER_TEXTS = new Set<string>();
 
 interface Conversation {
   id: string;
@@ -83,17 +134,29 @@ interface Conversation {
   messages: Message[];
 }
 
-function mapApiMessages(
-  rows: Array<{ id: string; role: string; content: string; created_at?: string | null }>
-): Message[] {
+function mapApiMessages(rows: TutorChatMessageApi[]): Message[] {
   return rows
     .filter((m) => m.role === "user" || m.role === "assistant")
-    .map((m) => ({
-      id: m.id,
-      role: m.role as "user" | "assistant",
-      content: m.content,
-      timestamp: m.created_at ? new Date(m.created_at) : new Date(),
-    }));
+    .map((m) => {
+      const x = m.extras ?? {};
+      return {
+        id: m.id,
+        role: m.role as "user" | "assistant",
+        content: m.content,
+        timestamp: m.created_at ? new Date(m.created_at) : new Date(),
+        relatedImages: Array.isArray(x.related_images)
+          ? (x.related_images as RelatedTextbookImage[])
+          : undefined,
+        mathLesson: (x.math_lesson as MathLesson | undefined) ?? undefined,
+        scienceExperiment: (x.science_experiment as ScienceExperiment | undefined) ?? undefined,
+        continuePart: x.continue_part,
+        continueParts: x.continue_parts,
+        sources: x.sources,
+        grounded: x.grounded,
+        isError: x.is_error || NON_ANSWER_TEXTS.has(m.content.trim()),
+        channel: x.channel,
+      };
+    });
 }
 
 function conversationsFromTutorChat(
@@ -219,10 +282,10 @@ const sendChatMessage = async (query: string, signal?: AbortSignal): Promise<str
 
 function buildConversationHistory(
   messages: Message[],
-  maxTurns = 8,
+  maxTurns = 12,
 ): Array<{ role: string; content: string }> {
   return messages
-    .filter((m) => m.content.trim().length > 0)
+    .filter((m) => m.content.trim().length > 0 && !m.isError && !NON_ANSWER_TEXTS.has(m.content.trim()))
     .slice(-maxTurns)
     .map((m) => ({ role: m.role, content: m.content }));
 }
@@ -239,6 +302,9 @@ type TutorTurnState = {
 /** Sent in "done" after a part of a long chapter walkthrough that has more parts. */
 type OverviewContinue = { overview_next_part?: number; overview_parts?: number };
 
+/** Sent in "done": where the answer came from and whether the model actually answered. */
+type AnswerMeta = { sources?: TutorSourceApi[]; grounded?: boolean; llm_failed?: boolean };
+
 async function streamChapterChatMessage(
   query: string,
   ctx: ChapterContext,
@@ -249,7 +315,7 @@ async function streamChapterChatMessage(
     onMathLesson?: (lesson: MathLesson, cleanAnswer: string) => void;
     onScienceExperiment?: (experiment: ScienceExperiment, cleanAnswer: string) => void;
     onStatus?: (stage: string) => void;
-    onDone?: (state: TutorTurnState, more: OverviewContinue) => void;
+    onDone?: (state: TutorTurnState, more: OverviewContinue, meta: AnswerMeta) => void;
   },
   conversationHistory?: Array<{ role: string; content: string }>,
   imageIds?: string[],
@@ -304,7 +370,8 @@ async function streamChapterChatMessage(
       clean_answer?: string;
       stage?: string;
     } & TutorTurnState &
-      OverviewContinue;
+      OverviewContinue &
+      AnswerMeta;
     try {
       evt = JSON.parse(trimmed);
     } catch {
@@ -336,6 +403,11 @@ async function streamChapterChatMessage(
           explained_points: evt.explained_points,
         },
         { overview_next_part: evt.overview_next_part, overview_parts: evt.overview_parts },
+        {
+          sources: Array.isArray(evt.sources) ? evt.sources : undefined,
+          grounded: typeof evt.grounded === "boolean" ? evt.grounded : undefined,
+          llm_failed: evt.llm_failed === true,
+        },
       );
     }
   };
@@ -366,6 +438,8 @@ async function streamChapterChatMessage(
 }
 
 const STOPPED_TEXT = "Stopped. Ask again whenever you're ready.";
+NON_ANSWER_TEXTS.add(STOPPED_TEXT);
+NON_ANSWER_TEXTS.add(MSG.tutorError);
 
 const STREAM_STATUS_TEXT: Record<string, string> = {
   searching: "Looking in your chapter…",
@@ -404,6 +478,8 @@ export default function AITutorPage() {
   const lastVoicedMessageId = useRef<string | null>(null);
   const lastVoiceUrl = useRef<string | null>(null);
   const tutorTurnStateRef = useRef<Record<string, TutorTurnState>>({});
+  const saveFailedRef = useRef(false);
+  const previewUrlsRef = useRef<string[]>([]);
   const startGreetingHandledRef = useRef(false);
   const chatHydratedRef = useRef(false);
   const chatHydratingRef = useRef(false);
@@ -420,6 +496,33 @@ export default function AITutorPage() {
   const primaryChapterId = chapterCtx?.chapterIds[0]
     ? Number(chapterCtx.chapterIds[0])
     : null;
+  const turnStateKey = primaryChapterId != null ? `tutorTurnState:${primaryChapterId}` : null;
+
+  useEffect(() => {
+    if (!turnStateKey) return;
+    try {
+      const raw = window.sessionStorage.getItem(turnStateKey);
+      tutorTurnStateRef.current = raw ? (JSON.parse(raw) as Record<string, TutorTurnState>) : {};
+    } catch {
+      tutorTurnStateRef.current = {};
+    }
+  }, [turnStateKey]);
+
+  const saveTurnState = useCallback(() => {
+    if (!turnStateKey) return;
+    try {
+      window.sessionStorage.setItem(turnStateKey, JSON.stringify(tutorTurnStateRef.current));
+    } catch {
+      /* private mode / quota: quiz state just won't survive a reload */
+    }
+  }, [turnStateKey]);
+
+  useEffect(() => {
+    const urls = previewUrlsRef.current;
+    return () => {
+      for (const u of urls) URL.revokeObjectURL(u);
+    };
+  }, []);
 
   const persistChapterChat = useCallback(
     (
@@ -437,20 +540,22 @@ export default function AITutorPage() {
       if (!opts.newThread && !opts.allowEmpty && messages.length === 0) return;
       void saveTutorChapterChat(chapterId, {
         subject_name: subject,
-        messages: messages.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          created_at: m.timestamp.toISOString(),
-        })),
+        messages: messages.map(toApiMessage),
         thread_id: threadId ?? undefined,
         active_thread_id: opts.activeThreadId ?? threadId ?? undefined,
         new_thread: opts.newThread,
       }).then(() => {
+        saveFailedRef.current = false;
         // ponytail: refresh learning overview cache so studio reflects recent chat progress
         void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
       }).catch(() => {
-        /* fail-open — progress still tracks via study sessions */
+        // Tell the student once per streak of failures — not on every turn.
+        if (saveFailedRef.current) return;
+        saveFailedRef.current = true;
+        toast({
+          title: "Couldn't save this chat",
+          description: "Your answers are still here. We'll keep trying to save as you continue.",
+        });
       });
     },
     [queryClient]
@@ -597,12 +702,19 @@ export default function AITutorPage() {
     if (primaryChapterId == null || Number.isNaN(primaryChapterId)) return;
     setMarkingComplete(true);
     try {
-      await completeLearningChapter(primaryChapterId);
+      const ids = (chapterCtx?.chapterIds ?? [])
+        .map((c) => Number(c))
+        .filter((n) => Number.isFinite(n));
+      await Promise.all((ids.length ? ids : [primaryChapterId]).map((id) => completeLearningChapter(id)));
       setChapterCompleted(true);
       void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
       void queryClient.invalidateQueries({ queryKey: STUDENT_DASHBOARD_KEY });
-    } catch {
-      // ignore — user can retry
+    } catch (e) {
+      toast({
+        title: "Couldn't mark this chapter complete",
+        description: studentFriendlyError(e, "Please try again in a moment."),
+        variant: "destructive",
+      });
     } finally {
       setMarkingComplete(false);
     }
@@ -749,6 +861,7 @@ export default function AITutorPage() {
     const preview = tutorImage.attached?.file
       ? URL.createObjectURL(tutorImage.attached.file)
       : undefined;
+    if (preview) previewUrlsRef.current.push(preview);
     const userMessage: Message = {
       id: Date.now().toString(),
       role: "user",
@@ -798,6 +911,7 @@ export default function AITutorPage() {
       let scienceExperiment: ScienceExperiment | null = null;
       let continuePart: number | undefined;
       let continueParts: number | undefined;
+      let answerMeta: AnswerMeta = {};
 
       const patchAssistant = (
         content: string,
@@ -857,7 +971,20 @@ export default function AITutorPage() {
               patchAssistant(fullContent, relatedImages, mathLesson, experiment);
             },
             onStatus: (stage) => setStreamStatus(STREAM_STATUS_TEXT[stage] ?? null),
-            onDone: (state, more) => {
+            onDone: (state, more, meta) => {
+              answerMeta = meta;
+              setActiveConversation((prev) => {
+                if (!prev) return prev;
+                const messages = [...prev.messages];
+                const last = messages[messages.length - 1];
+                messages[messages.length - 1] = {
+                  ...last,
+                  sources: meta.sources,
+                  grounded: meta.grounded,
+                  isError: meta.llm_failed || undefined,
+                };
+                return { ...prev, messages };
+              });
               continuePart = more.overview_next_part ?? undefined;
               continueParts = more.overview_parts ?? undefined;
               if (continuePart) {
@@ -875,6 +1002,7 @@ export default function AITutorPage() {
                 prefers_short: state.prefers_short ?? prev.prefers_short,
                 explained_points: state.explained_points ?? prev.explained_points,
               };
+              saveTurnState();
             },
           },
           history,
@@ -887,6 +1015,7 @@ export default function AITutorPage() {
         }
         if (!fullContent.trim()) {
           fullContent = streamController.signal.aborted ? STOPPED_TEXT : MSG.tutorError;
+          answerMeta = { ...answerMeta, llm_failed: true };
           patchAssistant(fullContent);
         }
         // No second "images only" request here: the stream's final related_images
@@ -908,6 +1037,9 @@ export default function AITutorPage() {
               scienceExperiment,
               continuePart,
               continueParts,
+              sources: answerMeta.sources,
+              grounded: answerMeta.grounded,
+              isError: answerMeta.llm_failed || undefined,
             };
             return { ...c, messages };
           }
@@ -927,6 +1059,9 @@ export default function AITutorPage() {
             scienceExperiment: scienceExperiment ?? undefined,
             continuePart,
             continueParts,
+            sources: answerMeta.sources,
+            grounded: answerMeta.grounded,
+            isError: answerMeta.llm_failed || undefined,
           },
         ];
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
@@ -945,6 +1080,7 @@ export default function AITutorPage() {
           ...last,
           // Stop keeps the partial answer; only a real failure replaces it.
           content: stopped ? last.content.trim() || STOPPED_TEXT : MSG.tutorError,
+          isError: stopped ? !last.content.trim() : true,
         };
         return { ...prev, messages };
       });
@@ -960,21 +1096,51 @@ export default function AITutorPage() {
   };
 
   const deleteConversation = (id: string) => {
+    if (primaryChapterId != null && !Number.isNaN(primaryChapterId)) {
+      void saveTutorChapterChat(primaryChapterId, {
+        subject_name: chapterCtx?.subject ?? "",
+        messages: [],
+        delete_thread_id: id,
+      }).catch(() => {
+        toast({ title: "Couldn't delete that chat", description: "Please try again." });
+      });
+    }
     setConversations((prev) => {
       const next = prev.filter((c) => c.id !== id);
       if (activeConversation?.id === id) {
         const replacement = next[0] ?? null;
+        skipNextPersistRef.current = true;
         setActiveConversation(replacement);
-        if (primaryChapterId != null && !Number.isNaN(primaryChapterId) && replacement) {
-          persistChapterChat(primaryChapterId, replacement.messages, chapterCtx?.subject ?? "", {
-            threadId: replacement.id,
-            activeThreadId: replacement.id,
-          });
-        }
       }
       return next;
     });
   };
+
+  const renameConversation = (conv: Conversation) => {
+    const title = window.prompt("Rename this chat", conv.title)?.trim();
+    if (!title || title === conv.title) return;
+    setConversations((prev) => prev.map((c) => (c.id === conv.id ? { ...c, title } : c)));
+    setActiveConversation((prev) => (prev && prev.id === conv.id ? { ...prev, title } : prev));
+    if (primaryChapterId != null && !Number.isNaN(primaryChapterId)) {
+      void saveTutorChapterChat(primaryChapterId, {
+        subject_name: chapterCtx?.subject ?? "",
+        messages: [],
+        rename_thread_id: conv.id,
+        rename_title: title.slice(0, 80),
+      }).catch(() => toast({ title: "Couldn't rename that chat" }));
+    }
+  };
+
+  const [historyQuery, setHistoryQuery] = useState("");
+  const visibleConversations = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.messages.some((m) => m.content.toLowerCase().includes(q)),
+    );
+  }, [conversations, historyQuery]);
 
   const stopChatVoicePlayback = () => {
     chatVoiceAbortRef.current?.abort();
@@ -1092,7 +1258,7 @@ export default function AITutorPage() {
   };
 
   const handleVoiceButtonClick = () => {
-    if (isVoicePlaying) {
+    if (isVoicePlaying || isVoiceLoading) {
       stopChatVoicePlayback();
       return;
     }
@@ -1136,30 +1302,9 @@ export default function AITutorPage() {
     await fetchVoiceForMessage(lastAssistantMessage, { play: true });
   };
 
-  // Auto-fetch voice for new assistant messages after streaming finishes (no auto play)
-  useEffect(() => {
-    if (!activeConversation || isStreaming) {
-      return;
-    }
-
-    const lastAssistantMessage = [...activeConversation.messages]
-      .reverse()
-      .find((m) => m.role === "assistant" && m.content.trim().length > 0);
-
-    if (!lastAssistantMessage) {
-      return;
-    }
-
-    if (lastAssistantMessage.id === lastVoicedMessageId.current) {
-      return;
-    }
-
-    lastVoicedMessageId.current = lastAssistantMessage.id;
-    // Fire and forget; errors are handled inside.
-    // This will call the voice API and cache the audio, but NOT play it.
-    void fetchVoiceForMessage(lastAssistantMessage, { play: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConversation?.messages, isStreaming]);
+  // No background read-aloud for every answer: it spent TTS on answers nobody played and
+  // marked a message as "cached" before its audio existed (Listen then replayed the previous
+  // answer). Listen now streams the exact message on demand and caches it once complete.
 
   const primaryChapterName =
     chapterCtx?.chapterNames[0] ||
@@ -1188,7 +1333,16 @@ export default function AITutorPage() {
               variant="ghost"
               size="icon"
               className="h-8 w-8 shrink-0"
-              onClick={() => setLocation(chapterSelectionPath(chapterCtx.subjectId))}
+              onClick={() =>
+                setLocation(
+                  chapterSelectionPath(
+                    chapterCtx.subjectId,
+                    new URLSearchParams(window.location.search).get("from") === "my-learning"
+                      ? { from: "my-learning" }
+                      : undefined,
+                  ),
+                )
+              }
             >
               <ArrowLeft className="h-4 w-4" />
             </Button>
@@ -1206,7 +1360,7 @@ export default function AITutorPage() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
           {chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && (
             <Button
               type="button"
@@ -1215,13 +1369,16 @@ export default function AITutorPage() {
               className="h-8 gap-1.5"
               disabled={markingComplete || chapterCompleted}
               onClick={() => void handleMarkComplete()}
+              aria-label={chapterCompleted ? "Chapter completed" : "Mark chapter complete"}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {chapterCompleted ? "Completed" : markingComplete ? "Saving…" : "Mark complete"}
+              <span className="hidden md:inline">
+                {chapterCompleted ? "Completed" : markingComplete ? "Saving…" : "Mark complete"}
+              </span>
             </Button>
           )}
           {chapterCtx && (
-            <div className="hidden items-center gap-2 sm:flex">
+            <div className="hidden items-center gap-2 xl:flex">
               <span className="text-xs text-muted-foreground sm:text-sm">
                 {chapterCtx.subject} {chapterCtx.board} · {formatClassLabel(chapterCtx.classLevel)}
               </span>
@@ -1254,13 +1411,26 @@ export default function AITutorPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-72">
               <DropdownMenuLabel>Chat History</DropdownMenuLabel>
+              {conversations.length > 3 ? (
+                <div className="px-2 pb-1">
+                  <input
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    placeholder="Search your chats…"
+                    aria-label="Search chats"
+                    className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+                    data-testid="input-search-chats"
+                  />
+                </div>
+              ) : null}
               <DropdownMenuSeparator />
-              {conversations.length === 0 ? (
+              {visibleConversations.length === 0 ? (
                 <div className="px-2 py-4 text-center text-sm text-muted-foreground">
-                  No conversations yet
+                  {conversations.length === 0 ? "No conversations yet" : "No chats match"}
                 </div>
               ) : (
-                conversations.map((conv) => (
+                visibleConversations.map((conv) => (
                   <DropdownMenuItem
                     key={conv.id}
                     className={cn(
@@ -1272,6 +1442,18 @@ export default function AITutorPage() {
                   >
                     <MessageSquare className="h-4 w-4 shrink-0" />
                     <span className="flex-1 truncate">{conv.title}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        renameConversation(conv);
+                      }}
+                      className="rounded p-1 hover:bg-muted"
+                      aria-label={`Rename conversation: ${conv.title}`}
+                      data-testid={`button-rename-conversation-${conv.id}`}
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1399,6 +1581,36 @@ export default function AITutorPage() {
                             : undefined
                         }
                       />
+                    ) : null}
+                    {message.role === "assistant" && !message.isError && message.content.trim() ? (
+                      message.sources && message.sources.length > 0 ? (
+                        <p
+                          className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
+                          data-testid="answer-sources"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
+                          <span>From your textbook:</span>
+                          {message.sources
+                            .map(sourceLabel)
+                            .filter(Boolean)
+                            .slice(0, 3)
+                            .map((label) => (
+                              <span
+                                key={label}
+                                className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5"
+                              >
+                                {label}
+                              </span>
+                            ))}
+                        </p>
+                      ) : message.grounded === false ? (
+                        <p
+                          className="mt-2 text-xs text-amber-700 dark:text-amber-400"
+                          data-testid="answer-not-in-chapter"
+                        >
+                          Not found in your chapter — this is a general explanation.
+                        </p>
+                      ) : null
                     ) : null}
                     {message.role === "assistant" &&
                     message.continuePart &&

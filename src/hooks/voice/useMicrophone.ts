@@ -6,7 +6,31 @@ function micErrorCode(err: unknown): string {
   return "error";
 }
 
-export async function requestMicrophone(): Promise<MediaStream> {
+/** Some browsers / embedded views never answer the permission prompt: give up after this. */
+const MIC_PROMPT_TIMEOUT_MS = 12_000;
+
+export async function requestMicrophone(timeoutMs = MIC_PROMPT_TIMEOUT_MS): Promise<MediaStream> {
+  let timer = 0;
+  let timedOut = false;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      timedOut = true;
+      reject(Object.assign(new Error("timeout"), { code: "timeout" }));
+    }, timeoutMs);
+  });
+  const ask = openMicrophone().then((stream) => {
+    // Granted after we already gave up: release it so the mic light goes off.
+    if (timedOut) stopStream(stream);
+    return stream;
+  });
+  try {
+    return await Promise.race([ask, timeout]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function openMicrophone(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Object.assign(new Error("unsupported"), { code: "unsupported" });
   }

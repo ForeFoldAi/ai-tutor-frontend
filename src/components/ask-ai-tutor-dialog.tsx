@@ -24,6 +24,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Globe,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/lib/auth-store";
@@ -32,6 +33,7 @@ import { AiTutorButtonIcon } from "@/components/ai-tutor-button-icon";
 import {
   getStudentAssistantSuggestions,
   streamStudentAssistantMessage,
+  type WebSource,
   type ConversationTurn,
 } from "@/api/student-assistant";
 import { studentFriendlyError } from "@/lib/student-messages";
@@ -50,6 +52,38 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   imagePreviewUrl?: string;
+  /** Live web results this answer was based on. */
+  sources?: WebSource[];
+}
+
+/** Numbered links matching the [1], [2] citations in the answer. */
+function WebSources({ sources }: { sources: WebSource[] }) {
+  if (!sources.length) return null;
+  return (
+    <div className="mt-3 border-t border-border/60 pt-2.5" data-testid="web-sources">
+      <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <Globe className="h-3.5 w-3.5" aria-hidden />
+        {sources.every((s) => s.site === "wikipedia.org") ? "From Wikipedia" : "Checked on the web just now"}
+      </p>
+      <ol className="space-y-1">
+        {sources.map((src) => (
+          <li key={src.url} className="flex min-w-0 gap-1.5 text-xs">
+            <span className="shrink-0 tabular-nums text-muted-foreground">[{src.n}]</span>
+            <a
+              href={src.url}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="min-w-0 truncate text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              title={src.title}
+            >
+              {src.title || src.site}
+            </a>
+            <span className="shrink-0 text-muted-foreground">{src.site}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 const MODE_META: Record<
@@ -332,6 +366,9 @@ function AskAiTutorChat({
               )
             );
           },
+          onSources: (sources) => {
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, sources } : m)));
+          },
         },
         history(),
         mode,
@@ -393,12 +430,15 @@ function AskAiTutorChat({
                   >
                     {msg.role === "assistant" ? (
                       msg.content ? (
-                        <AssistantMessageContent
-                          content={msg.content}
-                          isStreaming={
-                            streaming && msg.id === messages[messages.length - 1]?.id
-                          }
-                        />
+                        <>
+                          <AssistantMessageContent
+                            content={msg.content}
+                            isStreaming={
+                              streaming && msg.id === messages[messages.length - 1]?.id
+                            }
+                          />
+                          {msg.sources?.length ? <WebSources sources={msg.sources} /> : null}
+                        </>
                       ) : streaming && msg.id === messages[messages.length - 1]?.id ? (
                         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                       ) : null

@@ -87,11 +87,28 @@ export function computeMotion(
     return { values: { field_strength: ((v.strength ?? 80) / (d * d)) * 10 } };
   }
   if (et === "light-optics-bench") {
-    const angle = v.angle ?? v.incident_angle ?? 45;
-    const n = v.refractive_index ?? 1.33;
+    const angle = v.angle ?? v.incident_angle ?? 40;
+    const n = v.refractive_index ?? 1.5;
     const rad = (angle * Math.PI) / 180;
     const refracted = Math.min(90, Math.asin(Math.min(1, Math.sin(rad) / n)) * (180 / Math.PI));
-    return { values: { incident: angle, reflected: angle, refracted: Math.round(refracted * 10) / 10 } };
+    const setup = Math.round(v.setup ?? v.mode ?? 0);
+    if (setup === 2) {
+      const u = v.object_distance ?? 30;
+      const f = v.focal_length ?? 10;
+      if (Math.abs(u - f) < 0.25) return { values: {} };
+      const img = (u * f) / (u - f);
+      return {
+        values: {
+          image_distance: Math.round(img * 10) / 10,
+          magnification: Math.round((-img / u) * 100) / 100,
+        },
+      };
+    }
+    return {
+      values: setup === 1
+        ? { incident: angle, refracted: Math.round(refracted * 10) / 10 }
+        : { incident: angle, reflected: angle, refracted: Math.round(refracted * 10) / 10 },
+    };
   }
   if (et === "life-cycle-animator") {
     const days = v.days ?? 5;
@@ -230,8 +247,21 @@ export function deriveObservation(
   if (et === "water-cycle-animator") {
     return `Evaporation rate ${m.evaporation?.toFixed(1) ?? "—"} with current temperature and humidity.`;
   }
+  if (et === "light-optics-bench") {
+    const setup = Math.round(values.setup ?? values.mode ?? 0);
+    if (setup === 0) return `The ray hits the mirror at ${m.incident ?? 40}° and bounces off at the same ${m.reflected ?? 40}°.`;
+    if (setup === 1) {
+      return `Entering glass at ${m.incident ?? 40}°, the ray bends toward the normal to ${(m.refracted ?? 25).toFixed?.(1) ?? m.refracted}°.`;
+    }
+    if (m.image_distance == null) return "Object at the focus: the rays leave parallel, so no image forms.";
+    const real = m.image_distance > 0;
+    const mag = Math.abs(m.magnification ?? 0);
+    return real
+      ? `A real, inverted image forms ${m.image_distance} cm behind the lens — ${mag > 1 ? "bigger" : "smaller"} than the object (×${mag.toFixed(2)}).`
+      : `Object inside the focal length: a virtual, upright, magnified image (×${mag.toFixed(2)}) — this is how a magnifying glass works.`;
+  }
   if (et === "force-pressure-lab") {
-    return `Block accelerates at ${m.acceleration?.toFixed(2) ?? "—"} m/s²; pressure on surface ${m.pressure?.toFixed(1) ?? "—"} Pa.`;
+    return `Block accelerates at ${m.acceleration?.toFixed(2) ?? "—"} m/s²; pressure on surface ${m.pressure?.toFixed(1) ?? "—"} N/cm².`;
   }
   if (et === "disease-transmission-simulator") {
     const modes = ["through air (cough/sneeze)", "by touch", "by insect bite"];

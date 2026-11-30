@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GuidedPlayBar, useGuidedPlay } from "@/components/interactive/guided-play";
+import { mathSteps } from "./play-scripts";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -823,15 +825,24 @@ export function MathInteractiveVisualization({ spec, classLevel }: VizProps) {
     [spec.paletteId, spec.colors, classLevel],
   );
 
+  const vType = (spec.visualizationType ?? "generic").toLowerCase();
+  const steps = useMemo(
+    () => (isTopicVisualizationType(vType) ? [] : mathSteps(spec, { ...defaultSliderValues(sliders), ...values })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- built from the opening values
+    [spec],
+  );
+  const player = useGuidedPlay({ steps, values, setValues });
+  const stopPlayer = player.stop;
+
   const onChange = useCallback((id: string, v: number) => {
+    stopPlayer();
     setValues((prev) => ({ ...prev, [id]: v }));
-  }, []);
+  }, [stopPlayer]);
 
   const onReset = useCallback(() => {
+    stopPlayer();
     setValues(defaultSliderValues(sliders));
-  }, [sliders]);
-
-  const vType = (spec.visualizationType ?? "generic").toLowerCase();
+  }, [sliders, stopPlayer]);
   const scene = sceneFromSpec(spec);
 
   const shell = (body: React.ReactNode) => (
@@ -901,5 +912,15 @@ export function MathInteractiveVisualization({ spec, classLevel }: VizProps) {
     body = <GenericViz {...shared} />;
   }
 
-  return shell(body);
+  return shell(
+    <div className="space-y-3">
+      {body}
+      <GuidedPlayBar
+        player={player}
+        steps={steps}
+        accent={palette.primary ?? "#6042a6"}
+        idleHint={steps.length ? `Press Play for a ${steps.length}-step walkthrough, then try the sliders yourself.` : undefined}
+      />
+    </div>,
+  );
 }

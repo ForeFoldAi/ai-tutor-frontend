@@ -29,6 +29,7 @@ function friendlyError(code: string): string {
   if (code === "missing") return MSG.micNotFound;
   if (code === "inuse") return MSG.micInUse;
   if (code === "unsupported") return MSG.speechUnsupported;
+  if (code === "timeout") return "The microphone didn't respond.";
   return MSG.voiceError;
 }
 
@@ -65,6 +66,13 @@ export function useVoiceTutor(opts: {
   const [level, setLevel] = useState(0);
   const [sessionId, setSessionId] = useState("");
   const [audioReady, setAudioReady] = useState(false);
+  /** Session running without a microphone (typing only). */
+  const [micless, setMiclessState] = useState(false);
+  const miclessRef = useRef(false);
+  const setMicless = useCallback((v: boolean) => {
+    miclessRef.current = v;
+    setMiclessState(v);
+  }, []);
   const sockRef = useRef<VoiceSock | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const captureRef = useRef<AudioContext | null>(null);
@@ -364,6 +372,13 @@ export function useVoiceTutor(opts: {
         void pushFreshToken();
         try {
           const stream = streamRef.current;
+          if (miclessRef.current) {
+            // Typing-only session: no capture to start, but the tutor still speaks.
+            await playback.unlock().catch(() => undefined);
+            markAudioReady();
+            setHint("Type your question below — I'll answer out loud.");
+            return;
+          }
           if (!stream || stream.getAudioTracks().every((t) => t.readyState === "ended")) {
             failConnect(MSG.micNotFound);
             return;
@@ -561,11 +576,10 @@ export function useVoiceTutor(opts: {
           chapterIds: scope?.chapterIds || [],
           chapterNames: scope?.chapterNames || [],
         };
-        if (agentModeRef.current) {
-          payload.agentMode = agentModeRef.current;
-          const hist = historyRef.current;
-          if (hist?.length) payload.conversationHistory = hist.slice(-8);
-        }
+        if (agentModeRef.current) payload.agentMode = agentModeRef.current;
+        // Chapter voice continues the chapter's text chat too, not just Ask mode.
+        const hist = historyRef.current;
+        if (hist?.length) payload.conversationHistory = hist.slice(-10);
         sockRef.current?.send(payload);
       },
       () => {
@@ -603,12 +617,21 @@ export function useVoiceTutor(opts: {
       await startCapture(stream);
       markAudioReady();
     } catch (err) {
+      // No usable mic (denied, missing, busy, or the prompt never answered): keep the
+      // session and let the student type — the tutor still answers out loud.
       const code = (err as { code?: string }).code || "error";
-      setError(friendlyError(code));
-      setState("ERROR");
       stopCapture();
+      setMicless(true);
+      setState("CONNECTING");
+      setHint(`${friendlyError(code)} You can type your questions below — I'll still answer out loud.`);
+      connectTimerRef.current = window.setTimeout(() => {
+        if (endedRef.current || sessionIdRef.current) return;
+        failConnect("Voice server didn't respond.");
+      }, 20000);
+      openSocketRef.current();
       return;
     }
+    setMicless(false);
     setState("CONNECTING");
     setHint("Connecting to voice server…");
     connectTimerRef.current = window.setTimeout(() => {
@@ -787,15 +810,21 @@ export function useVoiceTutor(opts: {
 
   useEffect(() => () => teardownRef.current(), []);
 
+  const shownHint =
+    micless && /^(Speak now|Mic is picking|Tap the screen once so I can hear|Mic muted)/.test(hint)
+      ? "Type your question below — I'll answer out loud."
+      : hint;
+
   return {
     state,
     error,
-    hint,
+    hint: shownHint,
     transcript,
     muted,
     setMuted,
     level,
     audioReady,
+    micless,
     sessionId,
     start,
     interrupt,
