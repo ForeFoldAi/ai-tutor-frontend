@@ -28,19 +28,21 @@ export function VizStage({
   const handlers = enablePanZoom ? panZoom.handlers : {};
 
   return (
-    <div className="space-y-2">
-      <svg
-        viewBox={viewBox}
-        className={`w-full max-w-lg mx-auto ${heightClass} rounded-xl border touch-none select-none ${className ?? ""}`}
-        style={{
-          borderColor: palette.gridLine,
-          background: palette.background,
-          boxShadow: "inset 0 1px 2px rgba(26,26,31,0.04)",
-        }}
-        {...handlers}
-      >
-        {enablePanZoom ? <g transform={panZoom.transform}>{children}</g> : children}
-      </svg>
+    <div className="min-w-0 max-w-full space-y-2 overflow-x-hidden">
+      <div className="mx-auto w-full max-w-lg overflow-hidden rounded-xl border" style={{ borderColor: palette.gridLine }}>
+        <svg
+          viewBox={viewBox}
+          className={`mx-auto block w-full max-w-lg ${heightClass} touch-none select-none ${className ?? ""}`}
+          style={{
+            background: palette.background,
+            boxShadow: "inset 0 1px 2px rgba(26,26,31,0.04)",
+          }}
+          overflow="hidden"
+          {...handlers}
+        >
+          {enablePanZoom ? <g transform={panZoom.transform}>{children}</g> : children}
+        </svg>
+      </div>
       {hint ? (
         <p className="text-[12px] text-center leading-snug" style={{ color: palette.muted }}>
           {hint}

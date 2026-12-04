@@ -110,10 +110,10 @@ export const LEGACY_TO_CANONICAL: Record<string, string> = {
   "acids-bases": "acid-base-indicator-lab",
   "chemical-reaction": "reaction-simulator",
   "states-of-matter": "states-of-matter-lab",
-  "heat-transfer": "states-of-matter-lab",
+  "heat-transfer": "energy-transformation-lab",
   "water-cycle": "water-cycle-animator",
   sound: "sound-wave-lab",
-  "force-motion": "force-pressure-lab",
+  "force-motion": "motion-grapher",
   "solar-system": "solar-system-3d",
 };
 

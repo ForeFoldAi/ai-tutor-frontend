@@ -18,6 +18,7 @@ import {
   AssistantMessageContent,
   type RelatedTextbookImage,
 } from "@/components/assistant-message-content";
+import { TutorLabDock, type TutorLabPayload } from "@/components/tutor-lab-dock";
 import type { MathLesson } from "@/types/math-lesson";
 import type { ScienceExperiment } from "@/types/science-experiment";
 import { combineVoiceTextField, liveSpeechInterim } from "@/lib/voice-text-field";
@@ -150,9 +151,13 @@ function VoicePresence({
 function MessageBubble({
   entry,
   accessToken,
+  activeLabKey,
+  onOpenLab,
 }: {
   entry: TranscriptEntry;
   accessToken?: string | null;
+  activeLabKey?: string | null;
+  onOpenLab?: (lab: TutorLabPayload) => void;
 }) {
   const isUser = entry.role === "user";
   const images = (entry.images ?? []) as RelatedTextbookImage[];
@@ -194,41 +199,37 @@ function MessageBubble({
           <span className="text-[10px] text-muted-foreground/70 tabular-nums">{formatTranscriptTime(entry.timeSec)}</span>
         </div>
 
-        <div
-          className={cn(
-            "rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed shadow-sm",
-            isUser
-              ? "rounded-br-md bg-primary text-primary-foreground"
-              : cn(
-                  "rounded-bl-md border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground min-w-0",
-                  hasImages || entry.mathLesson ? "w-full overflow-hidden" : "",
-                ),
-          )}
-        >
-          {isUser ? (
-            <>
-              {entry.text ? <p className="whitespace-pre-wrap">{entry.text}</p> : null}
-              {entry.userImageUrl ? (
-                <div className="mt-2 rounded-xl overflow-hidden border border-primary-foreground/20 bg-black/10 dark:bg-black/20">
-                  <img src={entry.userImageUrl} alt="Shared" className="w-full max-h-40 object-contain" />
-                  {entry.userImageCaption ? (
-                    <p className="text-xs text-primary-foreground/80 px-2.5 py-2 border-t border-primary-foreground/15">
-                      {entry.userImageCaption}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <AssistantMessageContent
-              content={entry.text || ""}
-              relatedImages={images}
-              mathLesson={entry.mathLesson}
-              scienceExperiment={entry.scienceExperiment}
-              token={accessToken}
-            />
-          )}
-        </div>
+        {isUser ? (
+          <div className="rounded-2xl rounded-br-md px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed shadow-sm bg-primary text-primary-foreground">
+            {entry.text ? <p className="whitespace-pre-wrap">{entry.text}</p> : null}
+            {entry.userImageUrl ? (
+              <div className="mt-2 rounded-xl overflow-hidden border border-primary-foreground/20 bg-black/10 dark:bg-black/20">
+                <img src={entry.userImageUrl} alt="Shared" className="w-full max-h-40 object-contain" />
+                {entry.userImageCaption ? (
+                  <p className="text-xs text-primary-foreground/80 px-2.5 py-2 border-t border-primary-foreground/15">
+                    {entry.userImageCaption}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <AssistantMessageContent
+            content={entry.text || ""}
+            relatedImages={images}
+            mathLesson={entry.mathLesson}
+            scienceExperiment={entry.scienceExperiment}
+            token={accessToken}
+            messageId={entry.id}
+            labPlacement="dock"
+            activeLabKey={activeLabKey}
+            onOpenLab={onOpenLab}
+            bodyClassName={cn(
+              "rounded-2xl rounded-bl-md px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed shadow-sm border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground min-w-0",
+              hasImages || entry.mathLesson || entry.scienceExperiment ? "w-full overflow-hidden" : "",
+            )}
+          />
+        )}
       </div>
     </div>
   );
@@ -242,6 +243,8 @@ function StreamingBubble({
   imagesRetrieving,
   imagesRetrievingHint,
   accessToken,
+  activeLabKey,
+  onOpenLab,
 }: {
   streamingAssistantText?: string;
   streamingRelatedImages?: VoiceRelatedImage[];
@@ -250,6 +253,8 @@ function StreamingBubble({
   imagesRetrieving?: boolean;
   imagesRetrievingHint?: string;
   accessToken?: string | null;
+  activeLabKey?: string | null;
+  onOpenLab?: (lab: TutorLabPayload) => void;
 }) {
   const streamingImages = (streamingRelatedImages ?? []) as RelatedTextbookImage[];
 
@@ -264,8 +269,8 @@ function StreamingBubble({
         )}
       >
         <span className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300 px-1">AI Voice</span>
-        <div className="rounded-2xl rounded-bl-md px-3.5 py-2.5 sm:px-4 sm:py-3 border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-sm leading-relaxed shadow-sm w-full min-w-0 overflow-hidden text-foreground">
-          {!streamingAssistantText ? (
+        {!streamingAssistantText ? (
+          <div className="rounded-2xl rounded-bl-md px-3.5 py-2.5 sm:px-4 sm:py-3 border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-sm leading-relaxed shadow-sm w-full min-w-0 overflow-hidden text-foreground">
             <div className="flex items-center gap-2 text-muted-foreground">
               <span className="inline-flex gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-bounce [animation-delay:0ms]" />
@@ -274,19 +279,24 @@ function StreamingBubble({
               </span>
               <span>Composing reply…</span>
             </div>
-          ) : (
-            <AssistantMessageContent
-              content={streamingAssistantText}
-              relatedImages={streamingImages}
-              mathLesson={streamingMathLesson}
-              scienceExperiment={streamingScienceExperiment}
-              token={accessToken}
-              isStreaming
-              imagesRetrieving={imagesRetrieving}
-              imagesRetrievingHint={imagesRetrievingHint}
-            />
-          )}
-        </div>
+          </div>
+        ) : (
+          <AssistantMessageContent
+            content={streamingAssistantText}
+            relatedImages={streamingImages}
+            mathLesson={streamingMathLesson}
+            scienceExperiment={streamingScienceExperiment}
+            token={accessToken}
+            messageId="streaming"
+            labPlacement="dock"
+            activeLabKey={activeLabKey}
+            onOpenLab={onOpenLab}
+            isStreaming
+            imagesRetrieving={imagesRetrieving}
+            imagesRetrievingHint={imagesRetrievingHint}
+            bodyClassName="rounded-2xl rounded-bl-md px-3.5 py-2.5 sm:px-4 sm:py-3 border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-sm leading-relaxed shadow-sm w-full min-w-0 overflow-hidden text-foreground"
+          />
+        )}
       </div>
     </div>
   );
@@ -362,6 +372,7 @@ export function VoiceLiveCall({
   sessionResumed?: boolean;
 }) {
   const [textInputOpen, setTextInputOpen] = useState(true);
+  const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const textFieldRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const onTextInputOpenChangeRef = useRef(onTextInputOpenChange);
@@ -385,6 +396,10 @@ export function VoiceLiveCall({
     streamingScienceExperiment,
     interimTranscript,
   ]);
+
+  useEffect(() => {
+    if (entries.length === 0) setActiveLab(null);
+  }, [entries.length]);
 
   // Visible-by-default, but voice capture must not pause just because the
   // box is showing (that would make a "voice" page open muted). Only real
@@ -418,6 +433,8 @@ export function VoiceLiveCall({
         hearingYou={hearingYou}
       />
 
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-smooth px-2 py-3 sm:px-3 bg-background"
@@ -469,7 +486,13 @@ export function VoiceLiveCall({
           ) : null}
 
           {entries.map((entry) => (
-            <MessageBubble key={entry.id} entry={entry} accessToken={accessToken} />
+            <MessageBubble
+              key={entry.id}
+              entry={entry}
+              accessToken={accessToken}
+              activeLabKey={activeLab?.key ?? null}
+              onOpenLab={setActiveLab}
+            />
           ))}
 
           {/* Live capture preview — was only ever shown on the very first
@@ -501,6 +524,8 @@ export function VoiceLiveCall({
               imagesRetrieving={imagesRetrieving}
               imagesRetrievingHint={imagesRetrievingHint}
               accessToken={accessToken}
+              activeLabKey={activeLab?.key ?? null}
+              onOpenLab={setActiveLab}
             />
           ) : null}
         </div>
@@ -628,6 +653,11 @@ export function VoiceLiveCall({
             {liveInterim}
           </p>
         ) : null}
+      </div>
+      </div>
+      {activeLab ? (
+        <TutorLabDock lab={activeLab} onClose={() => setActiveLab(null)} mobileFullscreen />
+      ) : null}
       </div>
     </div>
   );

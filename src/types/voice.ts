@@ -44,6 +44,8 @@ export type TranscriptLine = {
   /** Interactive explanation for this answer (same payloads as text chat). */
   mathLesson?: MathLesson;
   scienceExperiment?: ScienceExperiment;
+  /** Laid-out maths answer (Formula / Given / Working); later plain spoken text never replaces it. */
+  formatted?: boolean;
   /** Local object URL for a student upload shown in the chat bubble (Ask Learn Mastro voice). */
   userImageUrl?: string;
 };

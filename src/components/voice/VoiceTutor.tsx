@@ -5,8 +5,12 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { TutorMessageProse } from "@/lib/render-tutor-text";
 import { TextbookImageGallery } from "@/components/assistant-message-content";
-import { MathLessonPanel } from "@/components/math-lesson/math-lesson-panel";
-import { ScienceExperimentPanel } from "@/components/science-experiment/science-experiment-panel";
+import {
+  labPayloadFromMessage,
+  TutorLabChatCue,
+  TutorLabDock,
+  type TutorLabPayload,
+} from "@/components/tutor-lab-dock";
 import {
   ImageAttachControl,
   ensureUploadedImageIds,
@@ -57,13 +61,25 @@ function MessageBubble({
   line,
   timeSec,
   accessToken,
+  activeLabKey,
+  onOpenLab,
 }: {
   line: TranscriptLine;
   timeSec: number;
   accessToken?: string | null;
+  activeLabKey?: string | null;
+  onOpenLab?: (lab: TutorLabPayload) => void;
 }) {
   const isUser = line.role === "user";
   const images = line.images ?? [];
+  const lab =
+    !isUser && line.text
+      ? labPayloadFromMessage({
+          messageId: `${line.turnId}`,
+          mathLesson: line.mathLesson,
+          scienceExperiment: line.scienceExperiment,
+        })
+      : null;
   return (
     <div className={cn("flex gap-2.5 items-end min-w-0", isUser ? "flex-row-reverse" : "flex-row")}>
       <div
@@ -90,33 +106,35 @@ function MessageBubble({
           </span>
           <span className="text-[10px] text-muted-foreground/70 tabular-nums">{formatTranscriptTime(timeSec)}</span>
         </div>
-        <div
-          className={cn(
-            "rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed shadow-sm",
-            isUser
-              ? "rounded-br-md bg-primary text-primary-foreground whitespace-pre-wrap"
-              : "rounded-bl-md border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground",
-            line.pending && "opacity-70",
-          )}
-        >
-          {isUser ? (
-            line.text
-          ) : line.text ? (
-            <TutorMessageProse text={line.text} className="break-words tutor-message-content" />
-          ) : null}
-          {images.length > 0 ? (
-            <TextbookImageGallery images={images} token={accessToken} className={line.text ? undefined : "mt-0 pt-0 border-t-0"} />
-          ) : null}
-          {!isUser && line.text && line.mathLesson ? (
-            <div className="mt-3 w-full overflow-hidden">
-              <MathLessonPanel lesson={line.mathLesson} />
-            </div>
-          ) : null}
-          {!isUser && line.text && line.scienceExperiment ? (
-            <div className="mt-3 w-full overflow-hidden">
-              <ScienceExperimentPanel experiment={line.scienceExperiment} />
-            </div>
-          ) : null}
+        <div className={cn("flex flex-col w-full min-w-0", line.pending && "opacity-70")}>
+          <div
+            className={cn(
+              "rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm leading-relaxed shadow-sm",
+              isUser
+                ? "rounded-br-md bg-primary text-primary-foreground whitespace-pre-wrap"
+                : "rounded-bl-md border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground",
+            )}
+          >
+            {isUser ? (
+              line.text
+            ) : line.text ? (
+              <TutorMessageProse text={line.text} className="break-words tutor-message-content" />
+            ) : null}
+            {images.length > 0 ? (
+              <TextbookImageGallery
+                images={images}
+                token={accessToken}
+                className={line.text ? undefined : "mt-0 pt-0 border-t-0"}
+              />
+            ) : null}
+            {!isUser && lab && onOpenLab ? (
+              <TutorLabChatCue
+                lab={lab}
+                onShow={() => onOpenLab(lab)}
+                visibleInDock={activeLabKey === lab.key}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
     </div>
@@ -187,6 +205,7 @@ export function VoiceTutor({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [textInput, setTextInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const tutorImage = useTutorImageAttach();
   const live = state !== "IDLE" && state !== "ENDED" && state !== "ERROR";
   const canInterrupt = state === "SPEAKING" || state === "THINKING";
@@ -245,6 +264,32 @@ export function VoiceTutor({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [transcript, showThinking, state]);
 
+  useEffect(() => {
+    if (transcript.length === 0) {
+      setActiveLab(null);
+      return;
+    }
+    const desktop =
+      typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+    if (!desktop) return;
+    for (let i = transcript.length - 1; i >= 0; i -= 1) {
+      const line = transcript[i];
+      if (line.role !== "assistant" || !line.text.trim()) continue;
+      const payload = labPayloadFromMessage({
+        messageId: `${line.turnId}`,
+        mathLesson: line.mathLesson,
+        scienceExperiment: line.scienceExperiment,
+      });
+      if (payload) {
+        setActiveLab(payload);
+        return;
+      }
+      // Latest assistant has no lab — clear a stale dock from a prior turn.
+      setActiveLab(null);
+      return;
+    }
+  }, [transcript]);
+
   return (
     <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-background">
       <div
@@ -301,6 +346,8 @@ export function VoiceTutor({
         </div>
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-smooth px-2 py-3 sm:px-3 bg-background"
@@ -342,7 +389,14 @@ export function VoiceTutor({
             // "AI Voice" bubbles that are just a caption + page number mid-thread.
             .filter(({ line }) => !(line.role === "assistant" && !line.text.trim()))
             .map(({ line, timeSec }) => (
-              <MessageBubble key={`${line.turnId}-${line.role}`} line={line} timeSec={timeSec} accessToken={accessToken} />
+              <MessageBubble
+                key={`${line.turnId}-${line.role}`}
+                line={line}
+                timeSec={timeSec}
+                accessToken={accessToken}
+                activeLabKey={activeLab?.key ?? null}
+                onOpenLab={setActiveLab}
+              />
             ))}
 
           {showThinking ? <ThinkingBubble /> : null}
@@ -442,6 +496,11 @@ export function VoiceTutor({
             </Button>
           </div>
         </div>
+      </div>
+      </div>
+      {activeLab ? (
+        <TutorLabDock lab={activeLab} onClose={() => setActiveLab(null)} mobileFullscreen />
+      ) : null}
       </div>
     </div>
   );

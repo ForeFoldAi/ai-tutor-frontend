@@ -165,8 +165,19 @@ export interface AssessmentQuestion {
   type?: string;
 }
 
+/** What a teacher writes on the board: given → formula → each substitution step. */
+export interface WorkedSolution {
+  title: string;
+  given?: { label: string; value: string }[];
+  formula: string;
+  /** `result` is computed on the server; "?" when the student is meant to finish the step. */
+  steps: { text: string; show: string; result: string }[];
+  revealAnswer?: boolean;
+}
+
 export interface MathLesson {
   conceptName: string;
+  workedSolution?: WorkedSolution;
   classLevel?: string;
   learningObjective?: string;
   conceptExplanation?: string;

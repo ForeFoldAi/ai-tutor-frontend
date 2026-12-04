@@ -29,7 +29,12 @@ function LabSvg({
   viewBox?: string;
 }) {
   return (
-    <svg viewBox={viewBox} className={cn("w-full h-full max-h-[280px] block", className)} role="img">
+    <svg
+      viewBox={viewBox}
+      className={cn("mx-auto block h-full max-h-[280px] w-full max-w-full overflow-hidden", className)}
+      overflow="hidden"
+      role="img"
+    >
       <defs>
         <marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
           <path d="M0,0 L6,3 L0,6 Z" fill="#1a1a1f" />
@@ -1560,6 +1565,12 @@ export const SCIENCE_LAB_RENDERERS: Record<string, React.FC<LabProps>> = Object.
 );
 
 export function ScienceLabScene(props: LabProps & { experimentType: string }) {
-  const Lab = SCIENCE_LAB_RENDERERS[props.experimentType] ?? SCIENCE_LAB_RENDERERS["concept-explorer"];
+  const Lab = SCIENCE_LAB_RENDERERS[props.experimentType];
+  if (!Lab) {
+    if (import.meta.env.DEV) {
+      console.warn(`[science-lab] unknown experimentType: ${props.experimentType}`);
+    }
+    return null;
+  }
   return <Lab {...props} />;
 }

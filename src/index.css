@@ -303,6 +303,11 @@
     @apply flex w-full min-h-0 flex-1 flex-col;
   }
 
+  /* Full-height chat pages: scroll inside the thread, not under the composer / bottom nav. */
+  .chat-fit {
+    @apply flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden;
+  }
+
   .page-shell {
     @apply dashboard-fit overflow-y-auto;
     gap: var(--page-section-gap);

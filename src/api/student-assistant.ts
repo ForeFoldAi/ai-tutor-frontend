@@ -46,9 +46,19 @@ export interface WebSource {
   site: string;
 }
 
+/** Safe-search web image from an explicit “show me a picture…” ask (free mode). */
+export interface WebImage {
+  url: string;
+  description?: string;
+}
+
 export async function streamStudentAssistantMessage(
   query: string,
-  handlers: { onToken: (chunk: string) => void; onSources?: (sources: WebSource[]) => void },
+  handlers: {
+    onToken: (chunk: string) => void;
+    onSources?: (sources: WebSource[]) => void;
+    onImages?: (images: WebImage[]) => void;
+  },
   conversationHistory?: ConversationTurn[],
   agentMode: AskAiTutorMode = "free",
   imageIds?: string[],
@@ -84,11 +94,21 @@ export async function streamStudentAssistantMessage(
     for (const line of lines) {
       if (!line.trim()) continue;
       try {
-        const evt = JSON.parse(line) as { type: string; content?: string; sources?: WebSource[] };
+        const evt = JSON.parse(line) as {
+          type: string;
+          content?: string;
+          sources?: WebSource[];
+          images?: WebImage[];
+        };
         if (evt.type === "token" && evt.content) handlers.onToken(evt.content);
         if (evt.type === "sources" && Array.isArray(evt.sources)) {
           // Only real web links reach the page.
           handlers.onSources?.(evt.sources.filter((x) => /^https?:\/\//.test(x.url)));
+        }
+        if (evt.type === "images" && Array.isArray(evt.images)) {
+          handlers.onImages?.(
+            evt.images.filter((x) => typeof x?.url === "string" && /^https?:\/\//.test(x.url)),
+          );
         }
         if (evt.type === "error" && evt.content) throw new Error(evt.content);
       } catch (e) {
