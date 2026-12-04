@@ -7,10 +7,10 @@ import {
   ClipboardList,
   HelpCircle,
   Lightbulb,
-  ChevronDown,
   ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { ScienceExperiment } from "@/types/science-experiment";
 import { PALETTES } from "@/components/math-lesson/design-tokens";
 import { subjectAccent } from "./science-tokens";
@@ -22,6 +22,9 @@ const CANVAS = PALETTES["technical-9to10"];
 
 interface ScienceExperimentPanelProps {
   experiment: ScienceExperiment;
+  className?: string;
+  /** When true, skip the title/blurb chrome (dock header already shows it). */
+  docked?: boolean;
 }
 
 function procedureToSteps(procedure?: string[]): ProcedureStepSpec[] {
@@ -40,7 +43,11 @@ function HintBlock({ hints }: { hints: string[][] }) {
         const shown = revealed[levelIdx] ?? 0;
         const labels = ["Easy", "Medium", "Hard", "Challenge"];
         return (
-          <div key={levelIdx} className="rounded-lg border p-3" style={{ borderColor: CANVAS.gridLine, background: CANVAS.background }}>
+          <div
+            key={levelIdx}
+            className="rounded-lg border p-3"
+            style={{ borderColor: CANVAS.gridLine, background: CANVAS.background }}
+          >
             <p className="text-xs font-semibold mb-2" style={{ color: CANVAS.text }}>
               {labels[levelIdx] ?? `Level ${levelIdx + 1}`} hints
             </p>
@@ -71,7 +78,11 @@ function HintBlock({ hints }: { hints: string[][] }) {
   );
 }
 
-function AssessmentBlock({ questions }: { questions: NonNullable<ScienceExperiment["experiment"]["assessment"]> }) {
+function AssessmentBlock({
+  questions,
+}: {
+  questions: NonNullable<ScienceExperiment["experiment"]["assessment"]>;
+}) {
   const [open, setOpen] = useState<number | null>(null);
 
   return (
@@ -83,18 +94,24 @@ function AssessmentBlock({ questions }: { questions: NonNullable<ScienceExperime
             className="w-full flex items-start gap-2 px-3 py-2.5 text-left text-sm hover:bg-black/[0.02] transition-colors"
             onClick={() => setOpen(open === i ? null : i)}
           >
-            {open === i ? (
-              <ChevronDown className="h-4 w-4 shrink-0 mt-0.5" style={{ color: CANVAS.muted }} />
-            ) : (
-              <ChevronRight className="h-4 w-4 shrink-0 mt-0.5" style={{ color: CANVAS.muted }} />
-            )}
+            <ChevronRight
+              className={cn(
+                "h-4 w-4 shrink-0 mt-0.5 transition-transform",
+                open === i && "rotate-90",
+              )}
+              style={{ color: CANVAS.muted }}
+            />
             <span style={{ color: CANVAS.text }}>
-              <span className="mr-1.5" style={{ color: CANVAS.muted }}>{i + 1}.</span>
+              <span className="mr-1.5" style={{ color: CANVAS.muted }}>
+                {i + 1}.
+              </span>
               {q.question}
             </span>
           </button>
           {open === i && q.answer ? (
-            <p className="px-3 pb-2.5 text-xs pl-9" style={{ color: CANVAS.muted }}>{q.answer}</p>
+            <p className="px-3 pb-2.5 text-xs pl-9" style={{ color: CANVAS.muted }}>
+              {q.answer}
+            </p>
           ) : null}
         </div>
       ))}
@@ -102,11 +119,30 @@ function AssessmentBlock({ questions }: { questions: NonNullable<ScienceExperime
   );
 }
 
-function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps) {
+export function scienceExperimentTitle(experiment: ScienceExperiment): string {
+  return experiment.conceptName?.trim() || experiment.experiment?.title?.trim() || "Interactive lab";
+}
+
+export function scienceExperimentBlurb(experiment: ScienceExperiment): string {
+  return (
+    experiment.learningObjective?.trim() ||
+    experiment.conceptExplanation?.trim() ||
+    experiment.experiment?.description?.trim() ||
+    "Explore this experiment hands-on."
+  );
+}
+
+/** Full interactive workspace — used inside the side dock. */
+export function ScienceExperimentWorkspace({
+  experiment,
+  className,
+  docked = false,
+}: ScienceExperimentPanelProps) {
   const spec = experiment.experiment;
   const subjectKey = (spec.subject ?? experiment.subject ?? "").toLowerCase();
   const accent = subjectAccent(subjectKey || undefined);
-  const [showMore, setShowMore] = useState(false);
+  const title = scienceExperimentTitle(experiment);
+  const blurb = scienceExperimentBlurb(experiment);
 
   const steps: ProcedureStepSpec[] =
     spec.procedureSteps && spec.procedureSteps.length > 0
@@ -117,53 +153,29 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
     ? Object.entries(spec.practice).filter(([, text]) => text?.trim())
     : [];
 
-  const hasExtra =
-    steps.length > 0 ||
-    (spec.apparatus?.length ?? 0) > 0 ||
-    (spec.safetyNotes?.length ?? 0) > 0 ||
-    (experiment.guidedExploration?.length ?? 0) > 0 ||
-    practiceLevels.length > 0 ||
-    (spec.hints?.length ?? 0) > 0 ||
-    (spec.assessment?.length ?? 0) > 0;
-
   return (
     <div
-      className="mt-4 space-y-3 w-full min-w-0 rounded-xl border bg-white p-4 sm:p-5"
-      style={{ borderColor: CANVAS.gridLine }}
+      className={cn(docked ? "space-y-3" : "space-y-4", className)}
       data-testid="science-experiment-panel"
     >
-      <div
-        className="flex items-center gap-2 text-xs font-semibold"
-        style={{ color: accent }}
-      >
-        <FlaskConical className="h-3.5 w-3.5" />
-        Try it yourself
-      </div>
-
-      {experiment.conceptExplanation ? (
-        <p className="text-sm leading-relaxed" style={{ color: CANVAS.text }}>
-          {experiment.conceptExplanation}
-        </p>
+      {!docked ? (
+        <header className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: accent }}>
+            <FlaskConical className="h-3.5 w-3.5" />
+            Try it yourself
+          </div>
+          <h3 className="text-base font-semibold tracking-tight leading-snug" style={{ color: CANVAS.text }}>
+            {title}
+          </h3>
+          <p className="text-sm leading-relaxed" style={{ color: CANVAS.muted }}>
+            {blurb}
+          </p>
+        </header>
       ) : null}
 
-      {spec ? (
-        <ScienceInteractiveExperiment spec={spec} />
-      ) : null}
+      {spec ? <ScienceInteractiveExperiment spec={spec} hideChrome={docked} /> : null}
 
-      {hasExtra ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-8 text-xs px-0"
-          onClick={() => setShowMore((v) => !v)}
-        >
-          {showMore ? <ChevronDown className="h-3.5 w-3.5 mr-1" /> : <ChevronRight className="h-3.5 w-3.5 mr-1" />}
-          {showMore ? "Hide extras" : "More steps & practice"}
-        </Button>
-      ) : null}
-
-      {showMore && (steps.length > 0 || (spec.apparatus?.length ?? 0) > 0 || (spec.safetyNotes?.length ?? 0) > 0) ? (
+      {steps.length > 0 || (spec.apparatus?.length ?? 0) > 0 || (spec.safetyNotes?.length ?? 0) > 0 ? (
         <ExperimentStepper
           steps={steps}
           apparatus={spec.apparatus ?? []}
@@ -172,12 +184,9 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
         />
       ) : null}
 
-      {showMore && experiment.guidedExploration && experiment.guidedExploration.length > 0 ? (
+      {experiment.guidedExploration && experiment.guidedExploration.length > 0 ? (
         <section className="space-y-2">
-          <h4
-            className="text-xs font-semibold flex items-center gap-1.5"
-            style={{ color: CANVAS.muted }}
-          >
+          <h4 className="text-xs font-semibold flex items-center gap-1.5" style={{ color: CANVAS.muted }}>
             <Compass className="h-3.5 w-3.5" />
             Try next
           </h4>
@@ -189,7 +198,7 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
         </section>
       ) : null}
 
-      {showMore && spec.safetyNotes && spec.safetyNotes.length > 0 && steps.length === 0 ? (
+      {spec.safetyNotes && spec.safetyNotes.length > 0 && steps.length === 0 ? (
         <section className="rounded-xl border border-destructive/20 bg-destructive/5 p-4">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-destructive/80 mb-2 flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5" />
@@ -203,7 +212,7 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
         </section>
       ) : null}
 
-      {showMore && practiceLevels.length > 0 ? (
+      {practiceLevels.length > 0 ? (
         <section className="space-y-2">
           <h4 className="text-xs font-semibold flex items-center gap-1.5" style={{ color: CANVAS.muted }}>
             <ClipboardList className="h-3.5 w-3.5" />
@@ -212,7 +221,9 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
           <div className="space-y-2">
             {practiceLevels.map(([level, text]) => (
               <div key={level} className="text-sm" style={{ color: CANVAS.text }}>
-                <span className="text-xs font-semibold uppercase mr-2" style={{ color: CANVAS.muted }}>{level}</span>
+                <span className="text-xs font-semibold uppercase mr-2" style={{ color: CANVAS.muted }}>
+                  {level}
+                </span>
                 {text}
               </div>
             ))}
@@ -220,7 +231,7 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
         </section>
       ) : null}
 
-      {showMore && spec.hints && spec.hints.length > 0 ? (
+      {spec.hints && spec.hints.length > 0 ? (
         <section className="space-y-2">
           <h4 className="text-xs font-semibold flex items-center gap-1.5" style={{ color: CANVAS.muted }}>
             <Lightbulb className="h-3.5 w-3.5" />
@@ -230,7 +241,7 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
         </section>
       ) : null}
 
-      {showMore && spec.assessment && spec.assessment.length > 0 ? (
+      {spec.assessment && spec.assessment.length > 0 ? (
         <section className="space-y-2">
           <h4 className="text-xs font-semibold flex items-center gap-1.5" style={{ color: CANVAS.muted }}>
             <ClipboardList className="h-3.5 w-3.5" />
@@ -243,11 +254,11 @@ function ScienceExperimentPanelInner({ experiment }: ScienceExperimentPanelProps
   );
 }
 
-/** Crash-contained: a malformed experiment shows a short note instead of blanking the page. */
+/** @deprecated Prefer TutorLabDock + ScienceExperimentWorkspace. */
 export function ScienceExperimentPanel(props: ScienceExperimentPanelProps) {
   return (
     <PanelErrorBoundary label="ScienceExperimentPanel">
-      <ScienceExperimentPanelInner {...props} />
+      <ScienceExperimentWorkspace {...props} />
     </PanelErrorBoundary>
   );
 }

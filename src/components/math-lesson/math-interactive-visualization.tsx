@@ -25,6 +25,8 @@ import { usePanZoom } from "./use-pan-zoom";
 interface VizProps {
   spec: VisualizationSpec;
   classLevel?: string;
+  /** Hide title/description when the parent dock already shows concept chrome. */
+  hideChrome?: boolean;
 }
 
 function VizControls({
@@ -815,7 +817,7 @@ function GenericViz({ spec, values, onChange, onReset }: VizProps & {
   );
 }
 
-export function MathInteractiveVisualization({ spec, classLevel }: VizProps) {
+export function MathInteractiveVisualization({ spec, classLevel, hideChrome = false }: VizProps) {
   const sliders = spec.sliders ?? [];
   const initial = useMemo(() => defaultSliderValues(sliders), [sliders]);
   const [values, setValues] = useState(initial);
@@ -847,20 +849,32 @@ export function MathInteractiveVisualization({ spec, classLevel }: VizProps) {
 
   const shell = (body: React.ReactNode) => (
     <div
-      className="rounded-2xl border p-4 sm:p-5 space-y-1 shadow-sm"
+      className={cn(
+        "min-w-0 max-w-full overflow-x-hidden rounded-xl border space-y-2.5",
+        hideChrome ? "p-2.5 sm:p-3" : "p-3 sm:p-4 space-y-3",
+      )}
       style={{
         borderColor: palette.gridLine,
-        background: palette.surface,
+        background: palette.background,
         color: palette.text,
         fontSize: palette.bodyPx,
       }}
       data-viz-type={vType}
     >
-      <h4 className="text-sm font-semibold mb-1 tracking-tight" style={{ color: palette.text }}>
-        {spec.title}
-      </h4>
-      {spec.description ? (
-        <p className="text-xs mb-4 leading-relaxed" style={{ color: palette.muted }}>
+      {!hideChrome && spec.title ? (
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold tracking-tight" style={{ color: palette.text }}>
+            {spec.title}
+          </h4>
+          {spec.description ? (
+            <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
+              {spec.description}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {!hideChrome && !spec.title && spec.description ? (
+        <p className="text-xs leading-relaxed" style={{ color: palette.muted }}>
           {spec.description}
         </p>
       ) : null}

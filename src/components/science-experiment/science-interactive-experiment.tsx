@@ -33,9 +33,10 @@ function studentViewBlurb(text?: string): string | undefined {
 
 interface Props {
   spec: ExperimentSpec;
+  hideChrome?: boolean;
 }
 
-export function ScienceInteractiveExperiment({ spec }: Props) {
+export function ScienceInteractiveExperiment({ spec, hideChrome = false }: Props) {
   const [values, setValues] = useState<Record<string, number>>(() => defaultSliderValues(spec));
   const [view, setView] = useState<ExperimentViewMode>("realWorld");
   const [observation, setObservation] = useState("");
@@ -56,10 +57,12 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild when the setup changes, not every slider tick
     [spec, values.setup, values.mode],
   );
+  // Pass the stable useState setter — an inline wrapper would recreate every
+  // render and thrash guided-play callbacks / header Play while rAF runs.
   const player = useGuidedPlay({
     steps,
     values,
-    setValues: (next) => setValues(next),
+    setValues,
     discreteKeys: discreteKeysFor(spec),
   });
   const animating = player.playing && !player.paused;
@@ -92,13 +95,33 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
   );
 
   useEffect(() => {
+    // While Play is running, pin the line to the walkthrough caption so
+    // per-frame value tweens don't rewrite / flicker the observation text.
+    if (player.playing || player.done) {
+      if (player.caption) setObservation(player.caption);
+      return;
+    }
     setObservation(derivedObs);
-  }, [derivedObs]);
+  }, [derivedObs, player.playing, player.done, player.caption]);
+
+  const onLabObservation = useCallback(
+    (text: string) => {
+      if (player.playing || player.done) return;
+      setObservation(text);
+    },
+    [player.playing, player.done],
+  );
 
   const viewSpec = spec.threeViews?.[view];
   const vars = { ...buildVariableMap(values, {}), ...motion.values };
   const calcs = spec.liveCalculations ?? [];
-  const Lab = SCIENCE_LAB_RENDERERS[canonType] ?? SCIENCE_LAB_RENDERERS["concept-explorer"];
+  const Lab = SCIENCE_LAB_RENDERERS[canonType];
+  if (!Lab) {
+    if (import.meta.env.DEV) {
+      console.warn(`[science-lab] unknown experimentType: ${spec.experimentType} → ${canonType}`);
+    }
+    return null;
+  }
 
   const whyText = view === "scientific" ? studentViewBlurb(viewSpec?.description ?? viewSpec?.narration ?? spec.explanation) : undefined;
   const equation = view === "scientific" ? viewSpec?.equation ?? spec.threeViews?.scientific?.equation : undefined;
@@ -140,6 +163,7 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
         why={whyText}
         equation={equation}
         subject={spec.subject}
+        hideChrome={hideChrome}
       >
         <Lab
           experimentType={canonType}
@@ -148,7 +172,7 @@ export function ScienceInteractiveExperiment({ spec }: Props) {
           animating={animating}
           phase={player.phase}
           colorHint={motion.colorHint}
-          onObservation={setObservation}
+          onObservation={onLabObservation}
         />
       </LabChrome>
 

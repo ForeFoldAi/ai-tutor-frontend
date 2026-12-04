@@ -2,7 +2,6 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -31,7 +30,6 @@ import {
   ArrowLeft,
   History,
   CheckCircle2,
-  BookOpen,
   Pencil,
 } from "lucide-react";
 import { useAuthStore } from "@/lib/auth-store";
@@ -47,6 +45,7 @@ import {
   ensureUploadedImageIds,
   useTutorImageAttach,
 } from "@/components/image-attach-control";
+import { TutorLabDock, type TutorLabPayload } from "@/components/tutor-lab-dock";
 import type { MathLesson } from "@/types/math-lesson";
 import type { ScienceExperiment } from "@/types/science-experiment";
 import { cn } from "@/lib/utils";
@@ -117,12 +116,6 @@ function toApiMessage(m: Message): TutorChatMessageApi {
     created_at: m.timestamp.toISOString(),
     extras: extrasFromMessage(m) ?? null,
   };
-}
-
-function sourceLabel(src: TutorSourceApi): string {
-  const sec = [src.section_number, src.section_title].filter(Boolean).join(" ");
-  if (sec && src.page) return `${sec} · p. ${src.page}`;
-  return sec || (src.page ? `Page ${src.page}` : "");
 }
 
 /** Placeholder texts that are not real answers (also from chats saved before is_error existed). */
@@ -469,6 +462,9 @@ export default function AITutorPage() {
   const [chapterCompleted, setChapterCompleted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const latestMessageRef = useRef<HTMLDivElement>(null);
+  const wasStreamingRef = useRef(false);
+  const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const chatVoicePlayerRef = useRef<Mp3StreamPlayer | null>(null);
@@ -721,12 +717,51 @@ export default function AITutorPage() {
   };
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    messagesEndRef.current?.scrollIntoView({ behavior, block: "end" });
+    // inline: "nearest" — never scroll horizontally (wide KaTeX / table content
+    // used to shove the whole thread to the right and clip the bubble).
+    messagesEndRef.current?.scrollIntoView({ behavior, block: "end", inline: "nearest" });
+  }, []);
+
+  const scrollLatestReplyIntoView = useCallback((behavior: ScrollBehavior = "smooth") => {
+    // Pin the latest turn near the top so the student reads the answer first,
+    // instead of landing at the bottom past a long interactive block.
+    latestMessageRef.current?.scrollIntoView({
+      behavior,
+      block: "start",
+      inline: "nearest",
+    });
   }, []);
 
   useEffect(() => {
-    scrollToBottom(isStreaming ? "auto" : "smooth");
-  }, [activeConversation?.messages, isStreaming, scrollToBottom]);
+    const finishedStreaming = wasStreamingRef.current && !isStreaming;
+    wasStreamingRef.current = isStreaming;
+
+    if (isStreaming) {
+      scrollToBottom("auto");
+      return;
+    }
+    if (finishedStreaming) {
+      requestAnimationFrame(() => scrollLatestReplyIntoView("smooth"));
+      return;
+    }
+    scrollToBottom("smooth");
+  }, [activeConversation?.messages, isStreaming, scrollToBottom, scrollLatestReplyIntoView]);
+
+  useEffect(() => {
+    if (!activeConversation?.messages?.length) {
+      setActiveLab(null);
+      return;
+    }
+    // Keep the dock aligned with the latest assistant turn (clear when it has no lab).
+    const msgs = activeConversation.messages;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i];
+      if (m.role !== "assistant") continue;
+      const hasLab = Boolean(m.mathLesson || m.scienceExperiment);
+      if (!hasLab) setActiveLab(null);
+      break;
+    }
+  }, [activeConversation?.id, activeConversation?.messages]);
 
   // Welcome message when arriving from Learning Studio → Start Learning (only if no saved chat).
   useEffect(() => {
@@ -1324,10 +1359,10 @@ export default function AITutorPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="chat-fit flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {/* Chat header */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b bg-background px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-background px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           {chapterCtx && (
             <Button
               variant="ghost"
@@ -1347,20 +1382,25 @@ export default function AITutorPage() {
               <ArrowLeft className="h-4 w-4" />
             </Button>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {chapterCtx ? (
-              <p className="truncate text-sm font-semibold text-foreground sm:text-base">
-                <span>{chapterCtx.subject}</span>
-                <ChevronRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" />
-                <span className="text-muted-foreground">{primaryChapterName}</span>
-              </p>
+              <>
+                <p className="truncate text-sm font-semibold text-foreground sm:hidden">
+                  {primaryChapterName}
+                </p>
+                <p className="hidden truncate text-sm font-semibold text-foreground sm:block sm:text-base">
+                  <span>{chapterCtx.subject}</span>
+                  <ChevronRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="text-muted-foreground">{primaryChapterName}</span>
+                </p>
+              </>
             ) : (
               <p className="text-sm font-semibold text-foreground sm:text-base">Learn Mastro</p>
             )}
           </div>
         </div>
 
-        <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
           {chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && (
             <Button
               type="button"
@@ -1389,12 +1429,13 @@ export default function AITutorPage() {
           )}
 
           <Button
-            className="h-8 shrink-0 gap-1.5 bg-gradient-brand px-3 sm:h-9 sm:px-4"
+            className="h-8 shrink-0 gap-1.5 bg-gradient-brand px-2.5 sm:h-9 sm:px-4"
             onClick={() => void createNewConversation()}
             data-testid="button-new-chat"
+            aria-label="New chat"
           >
             <Plus className="h-4 w-4" />
-            <span className="text-sm">New Chat</span>
+            <span className="hidden text-sm sm:inline">New Chat</span>
           </Button>
 
           <DropdownMenu>
@@ -1481,9 +1522,10 @@ export default function AITutorPage() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {!activeConversation || activeConversation.messages.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-4 sm:p-6">
             <div className="max-w-xl w-full text-center space-y-4 sm:space-y-6">
               <div className="mx-auto flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-full bg-gradient-to-br from-primary to-accent">
                 <Bot className="h-8 w-8 sm:h-10 sm:w-10 text-white" />
@@ -1512,14 +1554,20 @@ export default function AITutorPage() {
             </div>
           </div>
         ) : (
-          <ScrollArea className="flex-1 px-2 py-3 sm:px-3">
-            <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 sm:space-y-6">
-              {activeConversation.messages.map((message) => (
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+            <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 px-3 pb-4 pt-3 sm:space-y-6 sm:px-3 sm:pb-6">
+              {activeConversation.messages.map((message, messageIndex) => (
                 <div
                   key={message.id}
+                  ref={
+                    messageIndex === activeConversation.messages.length - 1
+                      ? latestMessageRef
+                      : undefined
+                  }
                   className={cn(
-                    "flex items-start gap-2 sm:gap-3 min-w-0",
-                    message.role === "user" ? "justify-end" : "justify-start"
+                    "flex w-full max-w-full items-start gap-2 sm:gap-3 min-w-0",
+                    message.role === "user" ? "justify-end" : "justify-start",
+                    messageIndex === activeConversation.messages.length - 1 && "scroll-mt-3",
                   )}
                 >
                   {message.role === "assistant" && (
@@ -1531,14 +1579,16 @@ export default function AITutorPage() {
                   )}
                   <div
                     className={cn(
-                      "rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3.5 min-w-0",
+                      "min-w-0 max-w-full",
                       message.role === "user"
-                        ? "max-w-[85%] bg-primary text-primary-foreground lg:max-w-[min(92%,36rem)]"
+                        ? "max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3.5 bg-primary text-primary-foreground lg:max-w-[min(92%,36rem)]"
                         : cn(
-                            "border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground shadow-sm w-full max-w-[min(96%,42rem)] min-w-0 overflow-hidden",
-                            (message.relatedImages?.length ?? 0) > 0 || message.mathLesson
+                            "w-full flex-1",
+                            (message.relatedImages?.length ?? 0) > 0 ||
+                              message.mathLesson ||
+                              message.scienceExperiment
                               ? "sm:max-w-full"
-                              : "",
+                              : "sm:max-w-[42rem]",
                           ),
                     )}
                     data-testid={`message-${message.id}`}
@@ -1549,7 +1599,10 @@ export default function AITutorPage() {
                     !message.content &&
                     message.id ===
                       activeConversation.messages[activeConversation.messages.length - 1].id ? (
-                      <p className="text-sm text-muted-foreground mb-1" role="status">
+                      <p
+                        className="text-sm text-muted-foreground mb-1 rounded-2xl px-3.5 py-2.5 border border-primary/25 bg-[hsl(var(--ai-purple-light))]"
+                        role="status"
+                      >
                         {streamStatus}
                       </p>
                     ) : null}
@@ -1560,6 +1613,11 @@ export default function AITutorPage() {
                         mathLesson={message.mathLesson}
                         scienceExperiment={message.scienceExperiment}
                         token={token}
+                        messageId={message.id}
+                        labPlacement="dock"
+                        activeLabKey={activeLab?.key ?? null}
+                        onOpenLab={setActiveLab}
+                        bodyClassName="rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3.5 border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground shadow-sm w-full min-w-0 max-w-full overflow-x-hidden break-words"
                         isStreaming={
                           isStreaming &&
                           message.id ===
@@ -1582,35 +1640,16 @@ export default function AITutorPage() {
                         }
                       />
                     ) : null}
-                    {message.role === "assistant" && !message.isError && message.content.trim() ? (
-                      message.sources && message.sources.length > 0 ? (
-                        <p
-                          className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
-                          data-testid="answer-sources"
-                        >
-                          <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          <span>From your textbook:</span>
-                          {message.sources
-                            .map(sourceLabel)
-                            .filter(Boolean)
-                            .slice(0, 3)
-                            .map((label) => (
-                              <span
-                                key={label}
-                                className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5"
-                              >
-                                {label}
-                              </span>
-                            ))}
-                        </p>
-                      ) : message.grounded === false ? (
-                        <p
-                          className="mt-2 text-xs text-amber-700 dark:text-amber-400"
-                          data-testid="answer-not-in-chapter"
-                        >
-                          Not found in your chapter — this is a general explanation.
-                        </p>
-                      ) : null
+                    {message.role === "assistant" &&
+                    !message.isError &&
+                    message.content.trim() &&
+                    message.grounded === false ? (
+                      <p
+                        className="mt-2 text-xs text-amber-700 dark:text-amber-400"
+                        data-testid="answer-not-in-chapter"
+                      >
+                        Not found in your chapter — this is a general explanation.
+                      </p>
                     ) : null}
                     {message.role === "assistant" &&
                     message.continuePart &&
@@ -1714,10 +1753,10 @@ export default function AITutorPage() {
                 )}
             </div>
             <div ref={messagesEndRef} className="h-px shrink-0" aria-hidden />
-          </ScrollArea>
+          </div>
         )}
 
-        <div className="border-t bg-background px-2 py-3 sm:px-3">
+        <div className="shrink-0 border-t bg-background px-3 py-3 sm:px-3">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1849,6 +1888,14 @@ export default function AITutorPage() {
             </div>
           </form>
         </div>
+        </div>
+        {activeLab ? (
+          <TutorLabDock
+            lab={activeLab}
+            onClose={() => setActiveLab(null)}
+            mobileFullscreen
+          />
+        ) : null}
       </div>
     </div>
   );

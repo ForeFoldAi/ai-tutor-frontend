@@ -1,7 +1,7 @@
 /**
  * Class 1–10 elementary & middle-school interactive visualizations.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SliderPanel, type TopicVizProps } from "./topic-viz-shared";
@@ -849,6 +849,7 @@ function EqualTick({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2:
 }
 
 export function ShapeLabViz({ spec, values, onChange, onReset }: TopicVizProps) {
+  const clipId = `shape-lab-clip-${useId().replace(/:/g, "")}`;
   const obj = spec.interactiveObjects?.[0];
   const lockedRaw = lockedShapeFromSpec(spec);
   const props = (obj?.properties ?? {}) as { lock?: boolean; defaultView?: string };
@@ -932,20 +933,29 @@ export function ShapeLabViz({ spec, values, onChange, onReset }: TopicVizProps) 
     return cards;
   })();
 
-  const px = isRect ? 18 + length * 14 : 18 + s * 14;
-  const py = isRect ? 18 + width * 14 : 18 + s * 14;
-  const left = 120 - px / 2;
-  const top = 110 - py / 2;
+  // Map real side lengths into the fixed SVG frame so large slider / Play
+  // values never spill outside the lab card.
+  const FRAME = { w: 240, h: 220, pad: 36 };
+  const maxDraw = Math.min(FRAME.w, FRAME.h) - FRAME.pad * 2; // ~148
+  const rawW = isRect ? length : s;
+  const rawH = isRect ? width : s;
+  const biggest = Math.max(rawW, rawH, 1);
+  const unit = maxDraw / Math.max(biggest, 4); // keep small sides readable
+  const px = Math.max(28, Math.min(maxDraw, rawW * unit));
+  const py = Math.max(28, Math.min(maxDraw, rawH * unit));
+  const left = FRAME.w / 2 - px / 2;
+  const top = FRAME.h / 2 - py / 2;
   const squarePts = [
     { x: left, y: top, id: "A" },
     { x: left + px, y: top, id: "B" },
     { x: left + px, y: top + py, id: "C" },
     { x: left, y: top + py, id: "D" },
   ];
+  const polyR = Math.min(maxDraw / 2, Math.max(24, s * unit * 0.55));
   const polyPts =
     shape === "square" || isRect
       ? squarePts
-      : regularPoly(nSides, 120, 110, 18 + s * 8).map((p, i) => ({
+      : regularPoly(nSides, FRAME.w / 2, FRAME.h / 2, polyR).map((p, i) => ({
           ...p,
           id: String.fromCharCode(65 + i),
         }));
@@ -989,8 +999,8 @@ export function ShapeLabViz({ spec, values, onChange, onReset }: TopicVizProps) 
           ))}
         </div>
       ) : (
-        <p className="text-center text-xs font-semibold uppercase tracking-wide text-primary">
-          This lesson: {shape} only
+        <p className="text-center text-xs font-medium text-muted-foreground">
+          Exploring a <span className="font-semibold text-primary capitalize">{shape}</span>
         </p>
       )}
 
@@ -1004,58 +1014,78 @@ export function ShapeLabViz({ spec, values, onChange, onReset }: TopicVizProps) 
       </div>
 
       {view === "2d" ? (
-        <svg viewBox="0 0 240 220" className="w-full max-w-sm h-56 mx-auto">
-          <rect x="8" y="8" width="224" height="204" rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
-          {drawN > 0 ? (
-            <>
-              {drawN >= nSides ? (
-                <polygon
-                  points={polyPts.map((p) => `${p.x},${p.y}`).join(" ")}
-                  fill="#3B82F622"
-                  stroke="none"
-                />
+        <div className="mx-auto w-full max-w-sm overflow-hidden rounded-xl border border-border/60 bg-[#F8FAFC]">
+          <svg
+            viewBox={`0 0 ${FRAME.w} ${FRAME.h}`}
+            className="mx-auto block h-52 w-full max-w-sm"
+            overflow="hidden"
+            role="img"
+            aria-label={`${shape} diagram`}
+          >
+            <defs>
+              <clipPath id={clipId}>
+                <rect x="8" y="8" width={FRAME.w - 16} height={FRAME.h - 16} rx="12" />
+              </clipPath>
+            </defs>
+            <rect x="8" y="8" width={FRAME.w - 16} height={FRAME.h - 16} rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
+            <g clipPath={`url(#${clipId})`}>
+              {drawN > 0 ? (
+                <>
+                  {drawN >= nSides ? (
+                    <polygon
+                      points={polyPts.map((p) => `${p.x},${p.y}`).join(" ")}
+                      fill="#3B82F622"
+                      stroke="none"
+                    />
+                  ) : null}
+                  {polyPts.map((p, i) => {
+                    if (i >= drawN) return null;
+                    const q = polyPts[(i + 1) % polyPts.length];
+                    if (i === nSides - 1 && drawN < nSides) return null;
+                    return (
+                      <line
+                        key={`e${i}`}
+                        x1={p.x}
+                        y1={p.y}
+                        x2={q.x}
+                        y2={q.y}
+                        stroke="#3B82F6"
+                        strokeWidth={2.4}
+                        strokeLinecap="round"
+                      />
+                    );
+                  })}
+                </>
               ) : null}
-              {polyPts.map((p, i) => {
-                if (i >= drawN) return null;
-                const q = polyPts[(i + 1) % polyPts.length];
-                if (i === nSides - 1 && drawN < nSides) return null;
-                return (
-                  <line
-                    key={`e${i}`}
-                    x1={p.x}
-                    y1={p.y}
-                    x2={q.x}
-                    y2={q.y}
-                    stroke="#3B82F6"
-                    strokeWidth={2.4}
-                    strokeLinecap="round"
-                  />
-                );
-              })}
-            </>
-          ) : null}
-          {(shape === "square" || isRect) && drawN >= 4
-            ? squarePts.map((p, i) => {
-                const dx = i === 0 || i === 3 ? 1 : -1;
-                const dy = i === 0 || i === 1 ? 1 : -1;
-                return <RightAngleMark key={`ra${i}`} x={p.x} y={p.y} dx={dx} dy={dy} />;
-              })
-            : null}
-          {drawN >= nSides
-            ? polyPts.map((p, i) => {
-                const q = polyPts[(i + 1) % polyPts.length];
-                return <EqualTick key={`t${i}`} x1={p.x} y1={p.y} x2={q.x} y2={q.y} />;
-              })
-            : null}
-          {polyPts.slice(0, drawN >= nSides ? polyPts.length : Math.max(0, drawN)).map((p) => (
-            <g key={p.id}>
-              <circle cx={p.x} cy={p.y} r={4} fill="#1E40AF" />
-              <text x={p.x} y={p.y - 8} textAnchor="middle" className="fill-foreground text-[10px] font-semibold">
-                {p.id}
-              </text>
+              {(shape === "square" || isRect) && drawN >= 4
+                ? squarePts.map((p, i) => {
+                    const dx = i === 0 || i === 3 ? 1 : -1;
+                    const dy = i === 0 || i === 1 ? 1 : -1;
+                    return <RightAngleMark key={`ra${i}`} x={p.x} y={p.y} dx={dx} dy={dy} />;
+                  })
+                : null}
+              {drawN >= nSides
+                ? polyPts.map((p, i) => {
+                    const q = polyPts[(i + 1) % polyPts.length];
+                    return <EqualTick key={`t${i}`} x1={p.x} y1={p.y} x2={q.x} y2={q.y} />;
+                  })
+                : null}
+              {polyPts.slice(0, drawN >= nSides ? polyPts.length : Math.max(0, drawN)).map((p) => (
+                <g key={p.id}>
+                  <circle cx={p.x} cy={p.y} r={4} fill="#1E40AF" />
+                  <text
+                    x={p.x}
+                    y={p.y - 8}
+                    textAnchor="middle"
+                    className="fill-foreground text-[10px] font-semibold"
+                  >
+                    {p.id}
+                  </text>
+                </g>
+              ))}
             </g>
-          ))}
-        </svg>
+          </svg>
+        </div>
       ) : shape === "square" ? (
         <IsometricBox sx={s} sy={s} sz={s} angle={rot} label={`s = ${s}`} />
       ) : isRect ? (

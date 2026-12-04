@@ -10,6 +10,7 @@ export type TranscriptWsMessage = {
   images?: TranscriptLine["images"];
   userImageUrl?: string;
   lesson?: TranscriptLine["mathLesson"];
+  formatted?: boolean;
   experiment?: TranscriptLine["scienceExperiment"];
 };
 
@@ -108,18 +109,22 @@ export function applyTranscriptEvent(
   const action = typeof msg.action === "string" ? msg.action : undefined;
   const existing = next.findIndex((l) => l.role === "assistant" && l.turnId === turnId);
   const prev = existing >= 0 ? next[existing] : undefined;
+  const formatted = Boolean(msg.formatted);
   const line: TranscriptLine = {
     role: "assistant",
     text,
     turnId,
+    ...(formatted || prev?.formatted ? { formatted: true } : {}),
     ...(action ? { action } : prev?.action ? { action: prev.action } : {}),
     ...(prev?.images ? { images: prev.images } : {}),
     ...(prev?.mathLesson ? { mathLesson: prev.mathLesson } : {}),
     ...(prev?.scienceExperiment ? { scienceExperiment: prev.scienceExperiment } : {}),
   };
   if (prev) {
+    // The laid-out version wins over the spoken prose, whatever their lengths.
+    if (prev.formatted && !formatted) return next === lines ? lines : next;
     // Progressive speech updates must not shrink a longer final reply.
-    if (text.length < prev.text.length) return next === lines ? lines : next;
+    if (!formatted && text.length < prev.text.length) return next === lines ? lines : next;
     if (next === lines) next = lines.slice();
     next[existing] = line;
     return next;

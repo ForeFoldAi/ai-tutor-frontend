@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useRegisterGuidedPlayHeader, useGuidedPlayHeaderSlot } from "./guided-play-slot";
 
 export interface PlayStep {
   /** Values to reach at this moment (unlisted ids keep their current value). */
@@ -204,6 +205,41 @@ export function useGuidedPlay({
   };
 }
 
+function PlayWalkthroughButton({
+  player,
+  accent,
+  compact = false,
+}: {
+  player: GuidedPlayer;
+  accent: string;
+  compact?: boolean;
+}) {
+  const { playing, paused, done } = player;
+  return (
+    <button
+      type="button"
+      onClick={playing ? player.togglePause : player.start}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full text-sm font-semibold text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        compact ? "h-8 px-3" : "h-10 px-4 gap-2",
+      )}
+      style={{ background: accent }}
+      aria-label={
+        done ? "Replay the walkthrough" : !playing ? "Play the walkthrough" : paused ? "Resume" : "Pause"
+      }
+    >
+      {done ? (
+        <RotateCcw className="h-3.5 w-3.5" />
+      ) : !playing || paused ? (
+        <Play className="h-3.5 w-3.5" />
+      ) : (
+        <Pause className="h-3.5 w-3.5" />
+      )}
+      {done ? "Replay" : !playing ? "Play" : paused ? "Resume" : "Pause"}
+    </button>
+  );
+}
+
 /** Play / pause / replay, step dots, and the sentence for the current moment. */
 export function GuidedPlayBar({
   player,
@@ -219,27 +255,70 @@ export function GuidedPlayBar({
   idleHint?: string;
   className?: string;
 }) {
-  if (!steps.length) return null;
+  const headerSlot = useGuidedPlayHeaderSlot();
   const { playing, paused, stepIndex, done } = player;
   const shown = playing || done;
+
+  // Only re-register when play state / accent changes — not when rAF recreates
+  // start/togglePause identities (that was clearing the header every frame).
+  useRegisterGuidedPlayHeader(
+    headerSlot && steps.length
+      ? (
+          <div className="flex items-center gap-1.5">
+            <PlayWalkthroughButton player={player} accent={accent} compact />
+            {playing ? (
+              <button
+                type="button"
+                onClick={player.start}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2"
+                aria-label="Replay from the start"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+        )
+      : null,
+    [Boolean(headerSlot), steps.length, playing, paused, done, accent],
+  );
+
+  if (!steps.length) return null;
+
   return (
     <div
-      className={cn("rounded-xl border px-3 py-2.5 sm:px-4", className)}
-      style={{ borderColor: `${accent}55`, background: `${accent}0d` }}
+      className={cn("rounded-xl border px-3 py-2 sm:px-3.5", className)}
+      style={{ borderColor: `${accent}44`, background: `${accent}0a` }}
       data-testid="guided-play"
     >
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={playing ? player.togglePause : player.start}
-          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-semibold text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-          style={{ background: accent }}
-          aria-label={done ? "Replay the walkthrough" : !playing ? "Play the walkthrough" : paused ? "Resume" : "Pause"}
-        >
-          {done ? <RotateCcw className="h-4 w-4" /> : !playing || paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-          {done ? "Replay" : !playing ? "Play" : paused ? "Resume" : "Pause"}
-        </button>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5" role="group" aria-label="Walkthrough steps">
+      {!headerSlot ? (
+        <div className="flex items-center gap-3">
+          <PlayWalkthroughButton player={player} accent={accent} />
+          <div className="flex min-w-0 flex-1 items-center gap-1.5" role="group" aria-label="Walkthrough steps">
+            {steps.map((s, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => player.goTo(i)}
+                aria-label={`Step ${i + 1}: ${s.say}`}
+                aria-current={i === stepIndex ? "step" : undefined}
+                className="h-2 flex-1 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2"
+                style={{ background: i <= stepIndex ? accent : `${accent}33`, maxWidth: 72 }}
+              />
+            ))}
+          </div>
+          {playing ? (
+            <button
+              type="button"
+              onClick={player.start}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2"
+              aria-label="Replay from the start"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex min-w-0 items-center gap-1.5" role="group" aria-label="Walkthrough steps">
           {steps.map((s, i) => (
             <button
               key={i}
@@ -247,23 +326,13 @@ export function GuidedPlayBar({
               onClick={() => player.goTo(i)}
               aria-label={`Step ${i + 1}: ${s.say}`}
               aria-current={i === stepIndex ? "step" : undefined}
-              className="h-2 flex-1 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2"
-              style={{ background: i <= stepIndex ? accent : `${accent}33`, maxWidth: 72 }}
+              className="h-1.5 flex-1 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2"
+              style={{ background: i <= stepIndex ? accent : `${accent}33`, maxWidth: 56 }}
             />
           ))}
         </div>
-        {playing ? (
-          <button
-            type="button"
-            onClick={player.start}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2"
-            aria-label="Replay from the start"
-          >
-            <RotateCcw className="h-4 w-4" />
-          </button>
-        ) : null}
-      </div>
-      <p className="mt-2 min-h-[2.5rem] text-sm leading-snug" aria-live="polite">
+      )}
+      <p className={cn("text-sm leading-snug", headerSlot ? "mt-1.5 min-h-0" : "mt-2 min-h-[2.5rem]")} aria-live="polite">
         {shown ? (
           <>
             <span className="font-semibold" style={{ color: accent }}>
@@ -273,7 +342,9 @@ export function GuidedPlayBar({
             {done ? <span className="opacity-75"> Now move the controls yourself.</span> : null}
           </>
         ) : (
-          <span className="opacity-80">{idleHint ?? "Press Play to watch it change step by step, then try the controls yourself."}</span>
+          <span className="opacity-80 text-xs sm:text-sm">
+            {idleHint ?? "Press Play to watch it change step by step, then try the controls yourself."}
+          </span>
         )}
       </p>
     </div>

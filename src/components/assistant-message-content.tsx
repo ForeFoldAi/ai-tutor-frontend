@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Expand, Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,11 @@ import {
 } from "@/lib/render-tutor-text";
 import { MathLessonPanel } from "@/components/math-lesson/math-lesson-panel";
 import { ScienceExperimentPanel } from "@/components/science-experiment/science-experiment-panel";
+import {
+  labPayloadFromMessage,
+  TutorLabChatCue,
+  type TutorLabPayload,
+} from "@/components/tutor-lab-dock";
 import type { MathLesson } from "@/types/math-lesson";
 import { cleanTutorDisplayContent, stripMathLessonBlock } from "@/types/math-lesson";
 import type { ScienceExperiment } from "@/types/science-experiment";
@@ -689,6 +694,11 @@ export function AssistantMessageContent({
   isStreaming,
   imagesRetrieving,
   imagesRetrievingHint,
+  bodyClassName,
+  messageId,
+  labPlacement = "inline",
+  activeLabKey = null,
+  onOpenLab,
 }: {
   content: string;
   relatedImages?: RelatedTextbookImage[];
@@ -699,6 +709,16 @@ export function AssistantMessageContent({
   /** True while the backend is still ranking textbook figures for this answer. */
   imagesRetrieving?: boolean;
   imagesRetrievingHint?: string;
+  /**
+   * When set, wraps only the text/images region so Interactive Exploration /
+   * Science Lab can sit outside the chat bubble (AI Tutor + AI Voice).
+   */
+  bodyClassName?: string;
+  messageId?: string;
+  /** `dock` keeps the tall lab out of the chat stream (side panel). */
+  labPlacement?: "inline" | "dock";
+  activeLabKey?: string | null;
+  onOpenLab?: (lab: TutorLabPayload) => void;
 }) {
   const images = relatedImages ?? [];
   const showImages = images.length > 0;
@@ -714,6 +734,29 @@ export function AssistantMessageContent({
   }, [content]);
   const resolvedLesson = mathLesson ?? embeddedLesson;
   const resolvedExperiment = scienceExperiment ?? embeddedExperiment;
+  const dockLab =
+    !isStreaming && labPlacement === "dock"
+      ? labPayloadFromMessage({
+          messageId: messageId ?? "assistant",
+          mathLesson: resolvedLesson,
+          scienceExperiment: resolvedExperiment,
+        })
+      : null;
+  const hasInlineInteractive =
+    labPlacement === "inline" &&
+    (Boolean(resolvedLesson && !isStreaming) || Boolean(resolvedExperiment && !isStreaming));
+
+  // Desktop: open the side lab automatically for text + voice chats.
+  const openedLabKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!dockLab || !onOpenLab || isStreaming) return;
+    const desktop =
+      typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+    if (!desktop) return;
+    if (openedLabKeyRef.current === dockLab.key) return;
+    openedLabKeyRef.current = dockLab.key;
+    onOpenLab(dockLab);
+  }, [dockLab, onOpenLab, isStreaming]);
 
   const cursor = isStreaming ? (
     <span className="inline-block w-2 h-4 ml-1 bg-current animate-pulse align-middle" />
@@ -726,41 +769,71 @@ export function AssistantMessageContent({
     return images.findIndex((o) => o.url === img.url) === idx;
   });
 
-  if (useSubtopicSections) {
-    return (
-      <div className="flex flex-col w-full min-w-0">
-        <MainSectionBlocks
-          content={displayContent}
-          images={images}
-          cursor={cursor}
+  const gallery = showImages ? <TextbookImageGallery images={uniqueImages} token={token} /> : null;
+  const retrieving =
+    !showImages && imagesRetrieving ? (
+      <TextbookImagesRetrieving hint={imagesRetrievingHint} />
+    ) : null;
+
+  const interactive =
+    labPlacement === "dock" ? (
+      dockLab && onOpenLab ? (
+        <TutorLabChatCue
+          lab={dockLab}
+          onShow={() => onOpenLab(dockLab)}
+          visibleInDock={activeLabKey === dockLab.key}
         />
+      ) : null
+    ) : (
+      <>
         {resolvedLesson && !isStreaming ? <MathLessonPanel lesson={resolvedLesson} /> : null}
         {resolvedExperiment && !isStreaming ? (
           <ScienceExperimentPanel experiment={resolvedExperiment} />
         ) : null}
-        {showImages ? <TextbookImageGallery images={uniqueImages} token={token} /> : null}
-        {!showImages && imagesRetrieving ? (
-          <TextbookImagesRetrieving hint={imagesRetrievingHint} />
-        ) : null}
+      </>
+    );
+
+  const body = useSubtopicSections ? (
+    <div className="flex flex-col w-full min-w-0">
+      <MainSectionBlocks content={displayContent} images={images} cursor={cursor} />
+      {gallery}
+      {retrieving}
+    </div>
+  ) : (
+    <div className="flex flex-col w-full min-w-0" data-layout="text-top-images-row">
+      <TutorMessageProse text={stripKnownFigureCaptions(displayContent, images)}>
+        {cursor}
+      </TutorMessageProse>
+      {gallery}
+      {retrieving}
+    </div>
+  );
+
+  // Dock cue sits inside the reply bubble so it reads with the tutor text.
+  // Full math/science panels stay outside so they keep a clear workspace.
+  if (bodyClassName) {
+    const cueInBubble = labPlacement === "dock";
+    return (
+      <div
+        className={cn(
+          "flex flex-col w-full min-w-0",
+          hasInlineInteractive && !cueInBubble && "gap-2",
+        )}
+        data-assistant-layout={cueInBubble ? "bubble-with-lab-cue" : "bubble-then-lab"}
+      >
+        <div className={cn(bodyClassName, "flex flex-col w-full min-w-0")}>
+          {body}
+          {cueInBubble ? interactive : null}
+        </div>
+        {cueInBubble ? null : interactive}
       </div>
     );
   }
 
-  const prose = stripKnownFigureCaptions(displayContent, images);
-
   return (
-    <div className="flex flex-col w-full min-w-0" data-layout="text-top-images-row">
-      <TutorMessageProse text={prose}>
-        {cursor}
-      </TutorMessageProse>
-      {resolvedLesson && !isStreaming ? <MathLessonPanel lesson={resolvedLesson} /> : null}
-      {resolvedExperiment && !isStreaming ? (
-        <ScienceExperimentPanel experiment={resolvedExperiment} />
-      ) : null}
-      {showImages ? <TextbookImageGallery images={uniqueImages} token={token} /> : null}
-      {!showImages && imagesRetrieving ? (
-        <TextbookImagesRetrieving hint={imagesRetrievingHint} />
-      ) : null}
+    <div className="flex flex-col w-full min-w-0">
+      {body}
+      {interactive}
     </div>
   );
 }

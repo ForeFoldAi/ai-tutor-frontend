@@ -1,6 +1,5 @@
-import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { PALETTES, MOTION } from "@/components/math-lesson/design-tokens";
+import { PALETTES } from "@/components/math-lesson/design-tokens";
 import { subjectAccent } from "./science-tokens";
 
 const CANVAS = PALETTES["technical-9to10"];
@@ -14,6 +13,8 @@ interface LabChromeProps {
   subject?: string;
   children: React.ReactNode;
   className?: string;
+  /** Dock header already shows title — skip duplicate chrome. */
+  hideChrome?: boolean;
 }
 
 export function LabChrome({
@@ -25,39 +26,37 @@ export function LabChrome({
   subject,
   children,
   className,
+  hideChrome = false,
 }: LabChromeProps) {
   const accent = subjectAccent(subject);
 
   return (
-    <div className={cn("overflow-hidden", className)}>
-      <div className="space-y-1 mb-3">
-        <h4 className="font-semibold text-[15px]" style={{ color: CANVAS.text }}>
-          {title}
-        </h4>
-        {learningObjective ? (
-          <p className="text-sm leading-relaxed" style={{ color: CANVAS.muted }}>
-            {learningObjective}
-          </p>
-        ) : null}
-        {observation ? (
-          <AnimatePresence mode="wait">
-            <motion.p
-              key={observation}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={MOTION.dragSettle}
-              className="text-sm leading-snug"
-              style={{ color: accent }}
-            >
-              {observation}
-            </motion.p>
-          </AnimatePresence>
-        ) : null}
-      </div>
+    <div className={cn("min-w-0 max-w-full overflow-x-hidden", className)}>
+      {!hideChrome ? (
+        <div className="mb-3 space-y-1">
+          <h4 className="font-semibold text-[15px]" style={{ color: CANVAS.text }}>
+            {title}
+          </h4>
+          {learningObjective ? (
+            <p className="text-sm leading-relaxed" style={{ color: CANVAS.muted }}>
+              {learningObjective}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {observation ? (
+        // Plain text update — do NOT key AnimatePresence on observation.
+        // During Play, values tween every frame and remounting this line flickers.
+        <p
+          className={cn("text-sm leading-snug", hideChrome ? "mb-2" : "mb-0")}
+          style={{ color: accent }}
+        >
+          {observation}
+        </p>
+      ) : null}
 
       <div
-        className="rounded-xl min-h-[220px] relative overflow-hidden bg-white"
+        className="relative min-h-[200px] overflow-hidden rounded-xl bg-white"
         style={{ border: `1px solid ${CANVAS.gridLine}` }}
       >
         {children}

@@ -12,7 +12,13 @@ const ScrollArea = React.forwardRef<
     className={cn("relative overflow-hidden", className)}
     {...props}
   >
-    <ScrollAreaPrimitive.Viewport className="h-full w-full rounded-[inherit]">
+    {/*
+      Radix injects an inner wrapper with display:table; min-width:100%.
+      That sizes to max-content and blows past the phone width, so chat
+      (and similar vertical-only panels) look shoved to the right / clipped.
+      Force block + min-w-0 so width stays tied to the viewport.
+    */}
+    <ScrollAreaPrimitive.Viewport className="h-full w-full rounded-[inherit] [&>div]:!block [&>div]:!min-w-0 [&>div]:!w-full [&>div]:!max-w-full">
       {children}
     </ScrollAreaPrimitive.Viewport>
     <ScrollBar />

@@ -13,7 +13,8 @@ import { fmtNum } from "./graph-paper";
 type Pt = { x: number; y: number };
 
 const HALO = { stroke: "white", strokeWidth: 3, paintOrder: "stroke" } as const;
-const CARD = "w-full max-w-md mx-auto h-auto rounded-xl border bg-white touch-none select-none";
+const CARD =
+  "mx-auto block h-auto w-full max-w-md overflow-hidden rounded-xl border bg-white touch-none select-none";
 
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y);
 const unit = (p: Pt, q: Pt): Pt => {

@@ -234,4 +234,11 @@ describe("applyTranscriptEvent", () => {
     lines = applyTranscriptEvent(lines, { type: "science_experiment", turnId: 9, experiment: undefined });
     assert.equal(lines.length, 1);
   });
+  it("keeps the formatted maths answer over later spoken prose", () => {
+    let lines = applyTranscriptEvent([], { role: "assistant", text: "So, 4 times 5 is 20.", turnId: 7 });
+    lines = applyTranscriptEvent(lines, { role: "assistant", text: "**Formula:** P = 4 × s", turnId: 7, formatted: true });
+    lines = applyTranscriptEvent(lines, { role: "assistant", text: "No worries. Perimeter equals 4 times the side. So, 4 times 5 is 20. Simple, right?", turnId: 7 });
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].text, "**Formula:** P = 4 × s");
+  });
 });
