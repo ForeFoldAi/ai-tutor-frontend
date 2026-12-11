@@ -57,6 +57,21 @@ const SCRIPTS: Record<string, (v: Record<string, number>) => PlayStep[]> = {
     { values: { force: 60, area: 60 }, say: "Same force on a small area: much higher pressure — it sinks deeper (why knives are sharp)." },
     { values: { force: 180, area: 60 }, say: "Triple the force on that small area: pressure triples too. Pressure = Force ÷ Area." },
   ],
+  "friction-lab": () => [
+    { values: { roughness: 0, speed: 3 }, say: "Smooth glass: very little friction, so the block slides a long way." },
+    { values: { roughness: 5, speed: 3 }, say: "Rougher surface, same push: more friction, it stops much sooner." },
+    { values: { roughness: 10, speed: 3 }, say: "Sandpaper: the bumps lock together and the block stops almost at once." },
+  ],
+  "electromagnet-lab": () => [
+    { values: { turns: 25, cells: 1 }, say: "25 turns and one cell: a weak electromagnet that picks up a couple of pins." },
+    { values: { turns: 100, cells: 1 }, say: "Four times the turns, same cell: the magnet is four times stronger." },
+    { values: { turns: 100, cells: 2 }, say: "Add a second cell for more current: stronger again." },
+  ],
+  "liquid-pressure-lab": () => [
+    { values: { height: 10 }, say: "A short column of water: low pressure, the balloon bulges a little." },
+    { values: { height: 30 }, say: "Three times the height: three times the pressure, a bigger bulge." },
+    { values: { height: 60 }, say: "A tall column: the most pressure at the bottom. Height matters, not width." },
+  ],
   "sound-wave-lab": () => [
     { values: { frequency: 200, amplitude: 40 }, say: "Low frequency: waves are far apart — a low-pitched sound." },
     { values: { frequency: 700, amplitude: 40 }, say: "High frequency: waves bunch up — a high-pitched sound." },

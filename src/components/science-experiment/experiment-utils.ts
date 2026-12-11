@@ -141,6 +141,19 @@ export function computeMotion(
     const chance = [35, 55, 40][mode] ?? 35;
     return { values: { chance_of_spread: chance, mode } };
   }
+  if (et === "friction-lab") {
+    const mu = 0.05 + (v.roughness ?? 3) * 0.07;
+    const speed = v.speed ?? 3;
+    return { values: { mu, stopping_distance: (speed * speed) / (2 * mu * 9.8) } };
+  }
+  if (et === "electromagnet-lab") {
+    const strength = (v.turns ?? 25) * (v.cells ?? 1);
+    return { values: { strength, pins: Math.floor(strength / 10) } };
+  }
+  if (et === "liquid-pressure-lab") {
+    const h = v.height ?? 20;
+    return { values: { pressure: (1000 * 9.8 * h) / 100, height: h } };
+  }
   if (et === "electromagnet-induction-lab") {
     const speed = v.speed ?? 50;
     return { values: { induced_current: speed * 0.4, flux_change: speed / 10 } };
@@ -259,6 +272,15 @@ export function deriveObservation(
     return real
       ? `A real, inverted image forms ${m.image_distance} cm behind the lens — ${mag > 1 ? "bigger" : "smaller"} than the object (×${mag.toFixed(2)}).`
       : `Object inside the focal length: a virtual, upright, magnified image (×${mag.toFixed(2)}) — this is how a magnifying glass works.`;
+  }
+  if (et === "friction-lab") {
+    return `The block slides ${(m.stopping_distance ?? 0).toFixed(1)} m before friction stops it — a rougher surface stops it sooner.`;
+  }
+  if (et === "electromagnet-lab") {
+    return `${values.turns ?? 25} turns with ${values.cells ?? 1} cell(s): the nail picks up about ${m.pins ?? 0} pins.`;
+  }
+  if (et === "liquid-pressure-lab") {
+    return `${values.height ?? 20} cm of water presses on the balloon with about ${Math.round(m.pressure ?? 0)} Pa — more height, bigger bulge.`;
   }
   if (et === "force-pressure-lab") {
     return `Block accelerates at ${m.acceleration?.toFixed(2) ?? "—"} m/s²; pressure on surface ${m.pressure?.toFixed(1) ?? "—"} N/cm².`;

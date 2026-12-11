@@ -1053,7 +1053,69 @@ export function CircleTangentViz({ spec, values, onChange }: TopicVizProps) {
 
 export function AreaResizerViz(props: TopicVizProps) {
   if ((props.spec.sliders ?? []).some((s) => s.id === "sheetLength")) return <OpenBoxViz {...props} />;
+  const ids = new Set((props.spec.sliders ?? []).map((s) => s.id));
+  if (ids.has("a") && ids.has("b") && ids.has("h")) return <TrapeziumAreaViz {...props} />;
   return <RectTriangleAreaViz {...props} />;
+}
+
+/** Trapezium with parallel sides a (bottom) and b (top), split into a rectangle and two triangles. */
+function TrapeziumAreaViz({ spec, values, onChange, palette }: TopicVizProps) {
+  const a = values.a ?? 10;
+  const b = values.b ?? 6;
+  const h = values.h ?? 4;
+  const maxSide = Math.max(sliderSpec(spec, "a")?.max ?? 20, sliderSpec(spec, "b")?.max ?? 20, a, b);
+  const maxH = Math.max(sliderSpec(spec, "h")?.max ?? 12, h);
+  const u = Math.min(300 / maxSide, 150 / maxH);
+  const pad = 30;
+  const W = pad * 2 + maxSide * u;
+  const baseline = pad + maxH * u;
+  const H = baseline + 30;
+  const cx = W / 2;
+  const bottom = [cx - (a * u) / 2, cx + (a * u) / 2];
+  const top = [cx - (b * u) / 2, cx + (b * u) / 2];
+  const ty = baseline - h * u;
+  const innerL = Math.max(bottom[0], top[0]);
+  const innerR = Math.min(bottom[1], top[1]);
+  const area = 0.5 * (a + b) * h;
+  return (
+    <div className="space-y-4">
+      <svg viewBox={`0 0 ${W} ${H}`} className={CARD} style={{ maxWidth: W * 1.6 }}>
+        <polygon
+          points={`${bottom[0]},${baseline} ${bottom[1]},${baseline} ${top[1]},${ty} ${top[0]},${ty}`}
+          fill={`${SIGNATURE.blue}14`}
+          stroke={SIGNATURE.blue}
+          strokeWidth={2}
+        />
+        {innerR > innerL ? (
+          <rect x={innerL} y={ty} width={innerR - innerL} height={h * u} fill={`${SIGNATURE.blue}22`} />
+        ) : null}
+        <line x1={top[0]} y1={ty} x2={top[0]} y2={baseline} stroke={SIGNATURE.red} strokeWidth={1.4} strokeDasharray="4 3" />
+        <line x1={top[1]} y1={ty} x2={top[1]} y2={baseline} stroke={SIGNATURE.red} strokeWidth={1.4} strokeDasharray="4 3" />
+        <text x={cx} y={baseline + 16} textAnchor="middle" fontSize={10} fontWeight={700} fill={SIGNATURE.blue}>
+          a = {fmtNum(a)} cm
+        </text>
+        <text x={cx} y={ty - 6} textAnchor="middle" fontSize={10} fontWeight={700} fill={SIGNATURE.blue}>
+          b = {fmtNum(b)} cm
+        </text>
+        <text x={top[1] + 5} y={(ty + baseline) / 2 + 4} fontSize={10} fontWeight={700} fill={SIGNATURE.red}>
+          h = {fmtNum(h)} cm
+        </text>
+        <text x={cx} y={(ty + baseline) / 2 + 4} textAnchor="middle" fontSize={11} fontWeight={800} fill="#1E3A8A">
+          {fmtNum(area)} cm²
+        </text>
+      </svg>
+      <div className="text-center text-xs space-y-1.5 max-w-md mx-auto tabular-nums">
+        <p>
+          <b style={{ color: SIGNATURE.blue }}>Area</b> = ½ × (a + b) × h = ½ × ({fmtNum(a)} + {fmtNum(b)}) × {fmtNum(h)} ={" "}
+          <b>{fmtNum(area)} cm²</b>
+        </p>
+        <p className="text-muted-foreground">
+          The dashed lines split it into a rectangle and two triangles. Their areas add up to the same answer.
+        </p>
+      </div>
+      <SliderPanel spec={spec} values={values} onChange={onChange} palette={palette} />
+    </div>
+  );
 }
 
 function sideWord(spec: VisualizationSpec, id: string, fallback: string) {

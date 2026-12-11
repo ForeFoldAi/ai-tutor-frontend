@@ -31,6 +31,7 @@ import {
   History,
   CheckCircle2,
   Pencil,
+  MapPin,
 } from "lucide-react";
 import { useAuthStore } from "@/lib/auth-store";
 import { getHttpApiBase, getVoiceHttpBase } from "@/lib/api-base";
@@ -58,18 +59,34 @@ import {
 import { chapterSelectionPath } from "@/lib/tutor-chapter-nav";
 import { useStudySession } from "@/hooks/use-study-session";
 import {
+  chapterTopicsKey,
   completeLearningChapter,
+  getChapterTopics,
   getTutorChapterChat,
   saveTutorChapterChat,
   type TutorChatApi,
   type TutorChatExtrasApi,
   type TutorChatMessageApi,
   type TutorSourceApi,
+  type TopicPointerApi,
+  topicPointerLabel,
 } from "@/api/learning";
 import { toast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
 import { STUDENT_DASHBOARD_KEY } from "@/hooks/use-student-dashboard";
+import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
+import { ChapterResumeCard, CurrentTopicLine } from "@/components/learning/chapter-resume-card";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export type { RelatedTextbookImage };
 
@@ -92,6 +109,8 @@ interface Message {
   /** Failure / stopped placeholder: never sent back to the tutor as history. */
   isError?: boolean;
   channel?: "text" | "voice";
+  /** The chapter topic / part this answer taught (chip above the answer). */
+  topicTag?: TopicPointerApi | null;
 }
 
 function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
@@ -105,6 +124,7 @@ function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
   if (typeof m.grounded === "boolean") x.grounded = m.grounded;
   if (m.isError) x.is_error = true;
   if (m.channel) x.channel = m.channel;
+  if (m.topicTag) x.topic_tag = m.topicTag;
   return Object.keys(x).length ? x : undefined;
 }
 
@@ -148,6 +168,7 @@ function mapApiMessages(rows: TutorChatMessageApi[]): Message[] {
         grounded: x.grounded,
         isError: x.is_error || NON_ANSWER_TEXTS.has(m.content.trim()),
         channel: x.channel,
+        topicTag: x.topic_tag ?? undefined,
       };
     });
 }
@@ -296,7 +317,12 @@ type TutorTurnState = {
 type OverviewContinue = { overview_next_part?: number; overview_parts?: number };
 
 /** Sent in "done": where the answer came from and whether the model actually answered. */
-type AnswerMeta = { sources?: TutorSourceApi[]; grounded?: boolean; llm_failed?: boolean };
+type AnswerMeta = {
+  sources?: TutorSourceApi[];
+  grounded?: boolean;
+  llm_failed?: boolean;
+  topic_tag?: TopicPointerApi | null;
+};
 
 async function streamChapterChatMessage(
   query: string,
@@ -400,6 +426,7 @@ async function streamChapterChatMessage(
           sources: Array.isArray(evt.sources) ? evt.sources : undefined,
           grounded: typeof evt.grounded === "boolean" ? evt.grounded : undefined,
           llm_failed: evt.llm_failed === true,
+          topic_tag: evt.topic_tag && typeof evt.topic_tag === "object" ? evt.topic_tag : undefined,
         },
       );
     }
@@ -460,6 +487,11 @@ export default function AITutorPage() {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [markingComplete, setMarkingComplete] = useState(false);
   const [chapterCompleted, setChapterCompleted] = useState(false);
+  // "Mark complete" with topics still left asks first (titles shown in the dialog).
+  const [confirmComplete, setConfirmComplete] = useState<{ left: string[] } | null>(null);
+  const [topicsOpen, setTopicsOpen] = useState(false);
+  // Resume card: shown when the chapter opens, until the student sends something or hides it.
+  const [resumeHidden, setResumeHidden] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const latestMessageRef = useRef<HTMLDivElement>(null);
@@ -492,6 +524,10 @@ export default function AITutorPage() {
   const primaryChapterId = chapterCtx?.chapterIds[0]
     ? Number(chapterCtx.chapterIds[0])
     : null;
+  // A new chapter shows its resume card again.
+  useEffect(() => {
+    setResumeHidden(false);
+  }, [primaryChapterId]);
   const turnStateKey = primaryChapterId != null ? `tutorTurnState:${primaryChapterId}` : null;
 
   useEffect(() => {
@@ -544,6 +580,7 @@ export default function AITutorPage() {
         saveFailedRef.current = false;
         // ponytail: refresh learning overview cache so studio reflects recent chat progress
         void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
+        void queryClient.invalidateQueries({ queryKey: ["learning", "chapter-topics"] });
       }).catch(() => {
         // Tell the student once per streak of failures — not on every turn.
         if (saveFailedRef.current) return;
@@ -694,8 +731,24 @@ export default function AITutorPage() {
             }
           : null;
 
-  const handleMarkComplete = async () => {
+  const handleMarkComplete = async (force = false) => {
     if (primaryChapterId == null || Number.isNaN(primaryChapterId)) return;
+    if (!force) {
+      try {
+        const topics = await queryClient.fetchQuery({
+          queryKey: chapterTopicsKey(primaryChapterId),
+          queryFn: () => getChapterTopics(primaryChapterId),
+          staleTime: 15_000,
+        });
+        if (topics.topics_left > 0) {
+          setConfirmComplete({ left: topics.topics.filter((t) => !t.done).map((t) => t.title) });
+          return;
+        }
+      } catch {
+        // Topic list unavailable — fall through and mark complete as before.
+      }
+    }
+    setConfirmComplete(null);
     setMarkingComplete(true);
     try {
       const ids = (chapterCtx?.chapterIds ?? [])
@@ -704,6 +757,7 @@ export default function AITutorPage() {
       await Promise.all((ids.length ? ids : [primaryChapterId]).map((id) => completeLearningChapter(id)));
       setChapterCompleted(true);
       void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["learning", "chapter-topics"] });
       void queryClient.invalidateQueries({ queryKey: STUDENT_DASHBOARD_KEY });
     } catch (e) {
       toast({
@@ -873,6 +927,7 @@ export default function AITutorPage() {
     const trimmed = content.trim();
     const hasImage = Boolean(tutorImage.attached);
     if ((!trimmed && !hasImage) || isLoading || tutorImage.uploading) return;
+    setResumeHidden(true);
 
     let conversation = activeConversation;
     if (!conversation) {
@@ -1017,6 +1072,7 @@ export default function AITutorPage() {
                   sources: meta.sources,
                   grounded: meta.grounded,
                   isError: meta.llm_failed || undefined,
+                  topicTag: meta.topic_tag ?? undefined,
                 };
                 return { ...prev, messages };
               });
@@ -1075,6 +1131,7 @@ export default function AITutorPage() {
               sources: answerMeta.sources,
               grounded: answerMeta.grounded,
               isError: answerMeta.llm_failed || undefined,
+              topicTag: answerMeta.topic_tag ?? undefined,
             };
             return { ...c, messages };
           }
@@ -1097,12 +1154,19 @@ export default function AITutorPage() {
             sources: answerMeta.sources,
             grounded: answerMeta.grounded,
             isError: answerMeta.llm_failed || undefined,
+            topicTag: answerMeta.topic_tag ?? undefined,
           },
         ];
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
           threadId: conversation.id,
           activeThreadId: conversation.id,
         });
+        // Topic progress is saved in the background; refresh the checklist / "Now:" once it lands.
+        const chapterForRefresh = primaryChapterId;
+        window.setTimeout(
+          () => void queryClient.invalidateQueries({ queryKey: chapterTopicsKey(chapterForRefresh) }),
+          2500,
+        );
       }
     } catch (error) {
       const stopped = streamController.signal.aborted;
@@ -1358,6 +1422,18 @@ export default function AITutorPage() {
     }
   };
 
+
+  // Where the student stopped + Continue / Revise / Start over (hidden once they send something).
+  const resumeCard =
+    chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && !resumeHidden && !isLoading ? (
+      <ChapterResumeCard
+        chapterId={primaryChapterId}
+        className="mx-auto w-full max-w-[42rem]"
+        onSend={(text) => void sendMessage(text)}
+        onOpenTopics={() => setTopicsOpen(true)}
+        onDismiss={() => setResumeHidden(true)}
+      />
+    ) : null;
   return (
     <div className="chat-fit flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {/* Chat header */}
@@ -1393,6 +1469,9 @@ export default function AITutorPage() {
                   <ChevronRight className="mx-1 inline h-3.5 w-3.5 text-muted-foreground" />
                   <span className="text-muted-foreground">{primaryChapterName}</span>
                 </p>
+                {primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
+                  <CurrentTopicLine chapterId={primaryChapterId} />
+                ) : null}
               </>
             ) : (
               <p className="text-sm font-semibold text-foreground sm:text-base">Learn Mastro</p>
@@ -1401,6 +1480,14 @@ export default function AITutorPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+          {chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && (
+            <ChapterTopicsPopover
+              chapterId={primaryChapterId}
+              open={topicsOpen}
+              onOpenChange={setTopicsOpen}
+              onPickTopic={(title, mode) => setInput(topicPickPrompt(title, mode))}
+            />
+          )}
           {chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && (
             <Button
               type="button"
@@ -1417,6 +1504,38 @@ export default function AITutorPage() {
               </span>
             </Button>
           )}
+          <AlertDialog
+            open={confirmComplete != null}
+            onOpenChange={(open) => {
+              if (!open) setConfirmComplete(null);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {confirmComplete?.left.length ?? 0} topic
+                  {(confirmComplete?.left.length ?? 0) === 1 ? " is" : "s are"} still left
+                </AlertDialogTitle>
+                <AlertDialogDescription asChild>
+                  <div className="space-y-2 text-sm text-muted-foreground">
+                    <p>You haven't covered these yet:</p>
+                    <ul className="list-disc space-y-0.5 pl-5">
+                      {(confirmComplete?.left ?? []).slice(0, 8).map((t) => (
+                        <li key={t}>{t}</li>
+                      ))}
+                    </ul>
+                    <p>Mark the chapter complete anyway?</p>
+                  </div>
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep learning</AlertDialogCancel>
+                <AlertDialogAction onClick={() => void handleMarkComplete(true)}>
+                  Mark complete anyway
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           {chapterCtx && (
             <div className="hidden items-center gap-2 xl:flex">
               <span className="text-xs text-muted-foreground sm:text-sm">
@@ -1550,6 +1669,7 @@ export default function AITutorPage() {
                 <Sparkles className="h-4 w-4 text-accent" />
                 <span>Powered by Learn Mastro</span>
               </div>
+              {resumeCard ? <div className="text-left">{resumeCard}</div> : null}
              
             </div>
           </div>
@@ -1604,6 +1724,12 @@ export default function AITutorPage() {
                         role="status"
                       >
                         {streamStatus}
+                      </p>
+                    ) : null}
+                    {message.role === "assistant" && message.topicTag ? (
+                      <p className="mb-1 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                        <MapPin className="h-3 w-3 shrink-0 text-primary" />
+                        <span className="truncate">Topic: {topicPointerLabel(message.topicTag)}</span>
                       </p>
                     ) : null}
                     {message.role === "assistant" ? (
@@ -1699,6 +1825,7 @@ export default function AITutorPage() {
                   )}
                 </div>
               ))}
+              {resumeCard}
               {activeConversation.messages.length > 0 &&
                 activeConversation.messages[activeConversation.messages.length - 1].role ===
                   "assistant" &&

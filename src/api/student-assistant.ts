@@ -62,6 +62,7 @@ export async function streamStudentAssistantMessage(
   conversationHistory?: ConversationTurn[],
   agentMode: AskAiTutorMode = "free",
   imageIds?: string[],
+  webSearch = false,
 ): Promise<void> {
   const res = await authFetch("/auth/student/assistant/chat/stream", {
     method: "POST",
@@ -71,6 +72,8 @@ export async function streamStudentAssistantMessage(
       conversation_history: conversationHistory ?? [],
       agent_mode: agentMode,
       image_ids: imageIds?.length ? imageIds : undefined,
+      web_search: webSearch || undefined,
+      web_search_available: true,
     }),
   });
 
