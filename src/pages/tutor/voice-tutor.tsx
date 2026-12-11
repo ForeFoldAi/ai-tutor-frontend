@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
 import {
+  chapterTopicsKey,
   completeLearningChapter,
+  getChapterTopics,
   getTutorChapterChat,
   saveTutorChapterChat,
 } from "@/api/learning";
@@ -18,6 +20,8 @@ import { useVoiceTutor } from "@/hooks/voice/useVoiceTutor";
 import { useAuthStore } from "@/lib/auth-store";
 import { chapterSelectionPath } from "@/lib/tutor-chapter-nav";
 import { useStudySession } from "@/hooks/use-study-session";
+import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
+import { CurrentTopicLine } from "@/components/learning/chapter-resume-card";
 
 export default function VoiceTutorPage() {
   const [, setLocation] = useLocation();
@@ -73,6 +77,17 @@ export default function VoiceTutorPage() {
   const savedTranscriptRef = useRef(0);
   const transcriptRef = useRef(voice.transcript);
   transcriptRef.current = voice.transcript;
+  // After each finished answer, refresh the checklist / "Now:" line (progress is saved in the
+  // background, so wait a moment).
+  const answeredCount = voice.transcript.filter((l) => l.role === "assistant" && !l.pending).length;
+  useEffect(() => {
+    if (primaryChapterId == null || Number.isNaN(primaryChapterId) || answeredCount === 0) return;
+    const t = window.setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: chapterTopicsKey(primaryChapterId) }),
+      2500,
+    );
+    return () => window.clearTimeout(t);
+  }, [answeredCount, primaryChapterId, queryClient]);
   const saveVoiceTranscript = useCallback(() => {
     if (primaryChapterId == null || Number.isNaN(primaryChapterId) || !scope) return;
     const lines = transcriptRef.current.filter((l) => !l.pending && l.text.trim());
@@ -111,11 +126,31 @@ export default function VoiceTutorPage() {
   const markComplete = async () => {
     const ids = (scope?.chapterIds ?? []).map(Number).filter((n) => Number.isFinite(n));
     if (!ids.length) return;
+    // Topics still left: ask before jumping the chapter to 100%.
+    try {
+      const topics = await queryClient.fetchQuery({
+        queryKey: chapterTopicsKey(ids[0]),
+        queryFn: () => getChapterTopics(ids[0]),
+        staleTime: 15_000,
+      });
+      if (topics.topics_left > 0) {
+        const left = topics.topics.filter((t) => !t.done).map((t) => `• ${t.title}`);
+        const ok = window.confirm(
+          `${topics.topics_left} topic${topics.topics_left === 1 ? " is" : "s are"} still left:\n${left
+            .slice(0, 8)
+            .join("\n")}\n\nMark the chapter complete anyway?`,
+        );
+        if (!ok) return;
+      }
+    } catch {
+      // Topic list unavailable — mark complete as before.
+    }
     setCompleting(true);
     try {
       await Promise.all(ids.map((id) => completeLearningChapter(id)));
       setCompleted(true);
       void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["learning", "chapter-topics"] });
     } catch {
       toast({ title: "Couldn't mark this chapter complete", description: "Please try again.", variant: "destructive" });
     } finally {
@@ -178,6 +213,9 @@ export default function VoiceTutorPage() {
             <BookOpen className="h-4 w-4 text-primary shrink-0" />
             <span className="truncate">{subjectLabel} Tutor</span>
           </div>
+          {primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
+            <CurrentTopicLine chapterId={primaryChapterId} className="hidden max-w-[16rem] md:flex" />
+          ) : null}
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
             <span className="text-border">·</span>
             {isLive ? (
@@ -221,6 +259,13 @@ export default function VoiceTutorPage() {
           <span className="text-xs text-muted-foreground hidden sm:inline">
             {isLive ? "Connected" : voice.state === "CONNECTING" ? "Connecting…" : "Ready"}
           </span>
+          {scope && primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
+            <ChapterTopicsPopover
+              chapterId={primaryChapterId}
+              // During a call, tapping a topic asks the tutor about it (learn, or revise if done).
+              onPickTopic={isLive ? (title, mode) => void voice.sendText(topicPickPrompt(title, mode)) : undefined}
+            />
+          ) : null}
           {scope && primaryChapterId != null ? (
             <Button
               variant="outline"

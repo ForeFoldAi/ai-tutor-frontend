@@ -143,6 +143,7 @@ export interface TutorChatExtrasApi {
   grounded?: boolean;
   is_error?: boolean;
   channel?: "text" | "voice";
+  topic_tag?: TopicPointerApi | null;
 }
 
 export interface TutorChatMessageApi {
@@ -230,3 +231,66 @@ export function tutorResumeHref(opts: {
   if (opts.greet) params.set("greet", "1");
   return `/ai-tutor?${params}`;
 }
+
+export interface ChapterSubtopicApi {
+  key: string;
+  title: string;
+  done: boolean;
+  /** The part the student studied most recently. */
+  current?: boolean;
+}
+
+/** A place in a chapter: a topic, or one part (subtopic) of it. */
+export interface TopicPointerApi {
+  topic_key: string;
+  topic: string;
+  subtopic_key?: string | null;
+  subtopic?: string | null;
+  /** Chapter walkthrough turns: the last topic the part reached. */
+  through_topic?: string | null;
+}
+
+/** "Categories › Renewable resources" (or just the topic). */
+export function topicPointerLabel(p: TopicPointerApi | null | undefined): string {
+  if (!p) return "";
+  if (p.subtopic) return `${p.topic} › ${p.subtopic}`;
+  if (p.through_topic) return `${p.topic} → ${p.through_topic}`;
+  return p.topic;
+}
+
+export interface ChapterTopicApi {
+  key: string;
+  title: string;
+  section_number?: string | null;
+  done: boolean;
+  /** Contains the place the student studied most recently. */
+  current?: boolean;
+  progress_pct: number;
+  subtopics: ChapterSubtopicApi[];
+}
+
+/** Topic checklist for one chapter (topics + subtopics, done flags, % and topics left). */
+export interface ChapterTopicsApi {
+  chapter_id: number;
+  chapter_name: string | null;
+  status: LearningChapterStatus;
+  progress_pct: number;
+  topics_total: number;
+  topics_covered: number;
+  topics_left: number;
+  /** Marked complete by the student before every topic was covered. */
+  self_marked: boolean;
+  /** Where the student stopped last time (most recent topic / part). */
+  current?: TopicPointerApi | null;
+  /** First unfinished topic / part after that, in book order. */
+  next?: TopicPointerApi | null;
+  last_studied_at?: string | null;
+  topics: ChapterTopicApi[];
+}
+
+export async function getChapterTopics(chapterId: number): Promise<ChapterTopicsApi> {
+  return apiFetch<ChapterTopicsApi>(`/auth/student/learning/chapters/${chapterId}/topics`);
+}
+
+export const chapterTopicsKey = (chapterId: number | null) =>
+  ["learning", "chapter-topics", chapterId] as const;

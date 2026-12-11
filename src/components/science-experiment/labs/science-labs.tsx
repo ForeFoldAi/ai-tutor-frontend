@@ -3,10 +3,16 @@
  * biology/chem molecules use CPK colors where noted — not signature palette.
  */
 import { cn } from "@/lib/utils";
+import { roundForDisplay } from "@/components/math-lesson/formula-utils";
 import { SIGNATURE } from "@/components/math-lesson/design-tokens";
 import type { ExperimentViewMode } from "@/types/science-experiment";
 import { CPK } from "../science-tokens";
 import { computeMotion } from "../experiment-utils";
+
+/** N/cm² with the textbook's N/m² (pascal): 50 N on 20000 cm² → "0.0025 N/cm² (25 N/m²)". */
+function pressureText(pNcm2: number): string {
+  return `${roundForDisplay(pNcm2)} N/cm² (${roundForDisplay(pNcm2 * 10000)} N/m²)`;
+}
 
 export interface LabProps {
   experimentType: string;
@@ -1115,7 +1121,7 @@ const ForcePressureLab = tri(
         <line x1="180" y1={top - arrow - 4} x2="180" y2={top - 4} stroke={SIGNATURE.red} strokeWidth={2 + force / 60} markerEnd="url(#arr)" />
         <Lbl x={192} y={top - arrow / 2} anchor="start" size={11} fill={SIGNATURE.red}>{force} N</Lbl>
         <Lbl x={340} y={132 + depth} anchor="end" size={10} fill="#92400e">sinks {depth.toFixed(0)} mm</Lbl>
-        <Lbl x={180} y={214} size={11} fill={SIGNATURE.blue}>Pressure = Force ÷ Area = {p.toFixed(2)} N/cm²</Lbl>
+        <Lbl x={180} y={214} size={11} fill={SIGNATURE.blue}>Pressure = Force ÷ Area = {pressureText(p)}</Lbl>
       </LabSvg>
     );
   },
@@ -1134,7 +1140,7 @@ const ForcePressureLab = tri(
   },
   ({ values }) => {
     const p = (values.force ?? 20) / Math.max(1, values.area ?? 100);
-    return <LabSvg><Sci eq="P = F ÷ A" note={`${values.force ?? 20} N ÷ ${values.area ?? 100} cm² = ${p.toFixed(2)} N/cm²`} /></LabSvg>;
+    return <LabSvg><Sci eq="P = F ÷ A" note={`${values.force ?? 20} N ÷ ${values.area ?? 100} cm² = ${pressureText(p)}`} /></LabSvg>;
   },
 );
 
@@ -1481,6 +1487,169 @@ const ElectromagnetInductionLab = tri(
   },
 );
 
+// ─── friction-lab ────────────────────────────────────────────────────────────────
+// A block pushed across a surface: rougher surfaces stop it sooner.
+function frictionNumbers(values: Record<string, number>) {
+  const { values: m } = computeMotion("friction-lab", values);
+  return { rough: values.roughness ?? 3, speed: values.speed ?? 3, mu: m.mu ?? 0.26, stop: m.stopping_distance ?? 1.8 };
+}
+const SURFACES = ["glass", "polished wood", "wood", "cardboard", "carpet", "sandpaper"];
+function surfaceName(rough: number) {
+  return SURFACES[Math.min(SURFACES.length - 1, Math.round((rough / 10) * (SURFACES.length - 1)))];
+}
+const FrictionLab = tri(
+  ({ values, phase = 0 }) => {
+    const { rough, speed, stop } = frictionNumbers(values);
+    const scale = 270 / 20; // 20 m across the track
+    const end = 50 + Math.min(270, stop * scale);
+    const t = phase ? Math.min(1, phase / 2.5) : 1;
+    const x = 50 + (end - 50) * (1 - (1 - t) * (1 - t)); // slows down as it slides
+    const bumps = Math.round(rough * 2);
+    return (
+      <LabSvg>
+        <rect x="20" y="150" width="320" height="16" fill={rough > 6 ? "#b45309" : rough > 2 ? "#d6a46b" : "#bfdbfe"} />
+        {Array.from({ length: bumps * 6 }, (_, i) => (
+          <circle key={i} cx={24 + (i * 320) / (bumps * 6)} cy="150" r={0.8 + rough * 0.18} fill="#78350f" opacity="0.6" />
+        ))}
+        <rect x={x - 22} y="122" width="44" height="28" rx="3" fill={SIGNATURE.blue} />
+        {phase && t < 1 ? <line x1={x - 26} y1="136" x2={x - 50} y2="136" stroke={SIGNATURE.red} strokeWidth="2" markerEnd="url(#arr)" /> : null}
+        <line x1="50" y1="182" x2={end} y2="182" stroke="#1a1a1f" strokeDasharray="4 3" />
+        <line x1={end} y1="176" x2={end} y2="188" stroke="#1a1a1f" />
+        <Lbl x={(50 + end) / 2} y={200} size={11}>stops after {roundForDisplay(stop)} m</Lbl>
+        <Lbl x={180} y={40} size={12}>Surface: {surfaceName(rough)} · push {speed} m/s</Lbl>
+        <Lbl x={180} y={60} size={10} fill="#6b6c76">Friction (red arrow) acts against the motion</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const rough = values.roughness ?? 3;
+    const amp = 1 + rough * 1.6;
+    const teeth = (y: number, flip: number) =>
+      Array.from({ length: 19 }, (_, i) => `${40 + i * 15},${y + (i % 2 ? amp * flip : 0)}`).join(" ");
+    return (
+      <LabSvg>
+        <polygon points={`40,60 ${teeth(110, 1)} 310,60`} fill={SIGNATURE.blue} opacity="0.75" />
+        <polygon points={`40,170 ${teeth(118, -1)} 310,170`} fill="#d6a46b" />
+        <Lbl x={180} y={40} size={11}>Magnified: bumps on both surfaces catch on each other</Lbl>
+        <Lbl x={180} y={200} size={11}>{rough > 6 ? "Big bumps lock tightly: large friction" : rough > 2 ? "Medium bumps: some friction" : "Smooth: bumps are tiny, little friction"}</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const { speed, mu, stop } = frictionNumbers(values);
+    return <LabSvg><Sci eq="stopping distance = v² ÷ (2 μ g)" note={`${speed}² ÷ (2 × ${mu.toFixed(2)} × 9.8) = ${roundForDisplay(stop)} m. Rougher surface → bigger μ → stops sooner.`} /></LabSvg>;
+  },
+);
+
+// ─── electromagnet-lab ───────────────────────────────────────────────────────────
+// A nail wound with wire and joined to cells picks up pins; more turns or cells, more pins.
+const ElectromagnetLab = tri(
+  ({ values, phase = 0 }) => {
+    const turns = values.turns ?? 25;
+    const cells = values.cells ?? 1;
+    const { values: m } = computeMotion("electromagnet-lab", values);
+    const pins = m.pins ?? 0;
+    const loops = Math.max(3, Math.round(turns / 5));
+    const coilW = 200;
+    return (
+      <LabSvg>
+        <rect x="70" y="92" width="230" height="12" rx="2" fill="#9ca3af" />
+        <polygon points="300,92 322,98 300,104" fill="#9ca3af" />
+        <rect x="60" y="86" width="12" height="24" rx="2" fill="#6b7280" />
+        {Array.from({ length: loops }, (_, i) => {
+          const x = 85 + (i * coilW) / loops;
+          return <ellipse key={i} cx={x} cy="98" rx={Math.max(1.5, coilW / loops / 2.2)} ry="12" fill="none" stroke="#b45309" strokeWidth="1.6" />;
+        })}
+        <path d="M85 110 Q85 160 130 160" fill="none" stroke="#b45309" strokeWidth="1.6" />
+        <path d={`M${85 + coilW} 110 Q${85 + coilW} 160 230 160`} fill="none" stroke="#b45309" strokeWidth="1.6" />
+        {Array.from({ length: cells }, (_, i) => (
+          <g key={i}>
+            <rect x={130 + i * 25} y="150" width="22" height="20" rx="2" fill="#374151" />
+            <rect x={150 + i * 25} y="156" width="3" height="8" fill="#374151" />
+          </g>
+        ))}
+        {Array.from({ length: Math.min(14, pins) }, (_, i) => (
+          <line key={i} x1={308 + (i % 4) * 6} y1={106 + Math.floor(i / 4) * 9} x2={312 + (i % 4) * 6} y2={118 + Math.floor(i / 4) * 9} stroke="#4b5563" strokeWidth="1.5" className={phase ? "animate-pulse" : ""} />
+        ))}
+        <Lbl x={180} y={40} size={12}>{turns} turns · {cells} cell{cells === 1 ? "" : "s"}</Lbl>
+        <Lbl x={180} y={60} size={11} fill={SIGNATURE.blue}>Picks up about {pins} pin{pins === 1 ? "" : "s"}</Lbl>
+        <Lbl x={180} y={200} size={10} fill="#6b6c76">More turns or more cells → stronger electromagnet</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const turns = values.turns ?? 25;
+    const cells = values.cells ?? 1;
+    const lines = Math.min(7, 1 + Math.round((turns * cells) / 40));
+    return (
+      <LabSvg>
+        <rect x="120" y="100" width="120" height="20" rx="3" fill="#9ca3af" />
+        {Array.from({ length: lines }, (_, i) => {
+          const h = 18 + i * 11;
+          return <ellipse key={i} cx="180" cy="110" rx={70 + i * 12} ry={h} fill="none" stroke={SIGNATURE.purple} strokeWidth="1.3" opacity={0.9 - i * 0.08} />;
+        })}
+        <Lbl x={110} y={114} anchor="end" size={11}>S</Lbl>
+        <Lbl x={250} y={114} anchor="start" size={11}>N</Lbl>
+        <Lbl x={180} y={205} size={11}>Each turn adds its own magnetic field — more lines, stronger magnet</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const turns = values.turns ?? 25;
+    const cells = values.cells ?? 1;
+    return <LabSvg><Sci eq="strength ∝ turns × current" note={`${turns} turns × ${cells} cell${cells === 1 ? "" : "s"} = ${turns * cells}. Double either one and the strength doubles.`} /></LabSvg>;
+  },
+);
+
+// ─── liquid-pressure-lab ─────────────────────────────────────────────────────────
+// A pipe with a balloon tied at the bottom: a taller water column bulges it more.
+const LiquidPressureLab = tri(
+  ({ values, phase = 0 }) => {
+    const h = values.height ?? 20;
+    const { values: m } = computeMotion("liquid-pressure-lab", values);
+    const fill = phase ? Math.min(1, phase / 2) : 1;
+    const colPx = (Math.min(60, h) / 60) * 120 * fill;
+    const bulge = 10 + (Math.min(60, h) / 60) * 30 * fill;
+    return (
+      <LabSvg>
+        <rect x="160" y="30" width="40" height="130" fill="none" stroke="#6b7280" strokeWidth="2" />
+        <rect x="161" y={160 - colPx} width="38" height={colPx} fill="#60a5fa" opacity="0.7" />
+        <ellipse cx="180" cy={160 + bulge * 0.55} rx={18 + bulge * 0.6} ry={bulge * 0.7} fill="#f472b6" opacity="0.8" />
+        <line x1="215" y1={160 - colPx} x2="215" y2="160" stroke="#1a1a1f" markerEnd="url(#arr)" />
+        <Lbl x={222} y={160 - colPx / 2} anchor="start" size={11}>{h} cm of water</Lbl>
+        <Lbl x={20} y={40} anchor="start" size={11} fill={SIGNATURE.blue}>Pressure at the bottom</Lbl>
+        <Lbl x={20} y={56} anchor="start" size={11} fill={SIGNATURE.blue}>≈ {Math.round(m.pressure ?? 0)} Pa</Lbl>
+        <Lbl x={180} y={214} size={10} fill="#6b6c76">Taller column → more pressure → bigger bulge</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const h = values.height ?? 20;
+    const rows = 5;
+    return (
+      <LabSvg>
+        <rect x="120" y="30" width="120" height="160" fill="#60a5fa" opacity="0.35" />
+        {Array.from({ length: rows }, (_, i) => {
+          const y = 50 + i * 32;
+          const len = 6 + ((i + 1) / rows) * (8 + h / 2);
+          return (
+            <g key={i}>
+              <line x1="120" y1={y} x2={120 - len} y2={y} stroke={SIGNATURE.red} strokeWidth="2" markerEnd="url(#arr)" />
+              <line x1="240" y1={y} x2={240 + len} y2={y} stroke={SIGNATURE.red} strokeWidth="2" markerEnd="url(#arr)" />
+            </g>
+          );
+        })}
+        <Lbl x={180} y={210} size={11}>Deeper water carries the weight of more water above it</Lbl>
+      </LabSvg>
+    );
+  },
+  ({ values }) => {
+    const h = values.height ?? 20;
+    const p = (1000 * 9.8 * h) / 100;
+    return <LabSvg><Sci eq="P = h × ρ × g" note={`${h / 100} m × 1000 kg/m³ × 9.8 m/s² = ${Math.round(p)} Pa. Width of the pipe does not matter.`} /></LabSvg>;
+  },
+);
+
 // ─── heredity-punnett-lab ──────────────────────────────────────────────────────────
 const HeredityPunnettLab = tri(
   ({ values }) => {
@@ -1557,6 +1726,9 @@ const BASE_RENDERERS: Record<string, LabFn> = {
   "periodic-table-explorer": PeriodicTableLab,
   "eye-optics-3d": EyeOpticsLab,
   "electromagnet-induction-lab": ElectromagnetInductionLab,
+  "electromagnet-lab": ElectromagnetLab,
+  "friction-lab": FrictionLab,
+  "liquid-pressure-lab": LiquidPressureLab,
   "heredity-punnett-lab": HeredityPunnettLab,
 };
 

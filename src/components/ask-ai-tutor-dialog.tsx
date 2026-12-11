@@ -14,6 +14,7 @@ import {
 import {
   BookOpen,
   Bot,
+  Globe,
   Lightbulb,
   Loader2,
   MessageCircle,
@@ -33,6 +34,7 @@ import {
   getStudentAssistantSuggestions,
   streamStudentAssistantMessage,
   type WebImage,
+  type WebSource,
   type ConversationTurn,
 } from "@/api/student-assistant";
 import { studentFriendlyError } from "@/lib/student-messages";
@@ -54,6 +56,28 @@ interface Message {
   imagePreviewUrl?: string;
   /** Safe-search web images when the student asked for a picture/map. */
   webImages?: WebImage[];
+  webSources?: WebSource[];
+}
+
+function WebSources({ sources }: { sources: WebSource[] }) {
+  if (!sources.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="web-sources">
+      {sources.map((s) => (
+        <a
+          key={s.url}
+          href={s.url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          title={s.title}
+        >
+          <span className="font-medium">[{s.n}]</span>
+          <span className="truncate">{s.site}</span>
+        </a>
+      ))}
+    </div>
+  );
 }
 
 function WebImages({ images }: { images: WebImage[] }) {
@@ -173,6 +197,7 @@ function AskAiTutorChat({
   const [streaming, setStreaming] = useState(false);
   const [bootLoading, setBootLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [webSearch, setWebSearch] = useState(false);
   const tutorImage = useTutorImageAttach();
   const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -366,10 +391,14 @@ function AskAiTutorChat({
           onImages: (webImages) => {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webImages } : m)));
           },
+          onSources: (webSources) => {
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webSources } : m)));
+          },
         },
         history(),
         mode,
         imageIds.length ? imageIds : undefined,
+        webSearch,
       );
     } catch (e) {
       setError(studentFriendlyError(e, "Something went wrong. Please try again."));
@@ -441,6 +470,11 @@ function AskAiTutorChat({
                           {msg.webImages?.length ? (
                             <div className="px-1">
                               <WebImages images={msg.webImages} />
+                            </div>
+                          ) : null}
+                          {msg.webSources?.length ? (
+                            <div className="px-1">
+                              <WebSources sources={msg.webSources} />
                             </div>
                           ) : null}
                         </div>
@@ -630,13 +664,31 @@ function AskAiTutorChat({
             )}
           </Button>
         </div>
-        {mode === "free" ? (
-          <div className="mt-2 hidden justify-end sm:flex">
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={cn(
+              "h-8 gap-1.5 rounded-full text-xs",
+              webSearch
+                ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/15"
+                : "text-muted-foreground",
+            )}
+            disabled={voiceLive}
+            onClick={() => setWebSearch((v) => !v)}
+            aria-pressed={webSearch}
+            title={webSearch ? "Web search on — answers use live web results" : "Search the web for your next question"}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            Web search
+          </Button>
+          {mode === "free" ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 gap-1.5 text-xs text-muted-foreground"
+              className="hidden h-8 gap-1.5 text-xs text-muted-foreground sm:inline-flex"
               onClick={() => {
                 voice.end();
                 onClose?.();
@@ -646,8 +698,8 @@ function AskAiTutorChat({
               <BookOpen className="h-3.5 w-3.5" />
               Study a chapter
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </form>
       </div>
       {activeLab ? (

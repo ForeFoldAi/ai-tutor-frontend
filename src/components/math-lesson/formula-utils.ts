@@ -47,12 +47,19 @@ export function formatUnit(unit: string): string {
     .replace(/\bcu\.?\s*units\b/gi, "cubic units");
 }
 
+/** 2 decimals, but small values keep 2 significant digits (0.0025, not 0). */
+export function roundForDisplay(value: number): number {
+  if (value === 0 || !Number.isFinite(value)) return value;
+  if (Math.abs(value) < 0.01) return Number(value.toPrecision(2));
+  return Math.round(value * 100) / 100;
+}
+
 export function formatCalcValue(value: number | null, unit = ""): string {
   if (value === null) return "—";
   const rounded =
     Math.abs(value) >= 1000
       ? value.toLocaleString(undefined, { maximumFractionDigits: 2 })
-      : Math.round(value * 100) / 100;
+      : roundForDisplay(value);
   const u = formatUnit(unit);
   if (!u) return String(rounded);
   return u === "₹" ? `₹${rounded}` : `${rounded} ${u}`;

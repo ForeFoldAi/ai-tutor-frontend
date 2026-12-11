@@ -159,11 +159,13 @@ function normalizeSubtopicKey(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+// A pasted caption line ("Fig. 1.7—River water…"), not prose that starts with a figure
+// ("Fig. 2.7 is not in this chapter."). (?!\.?\d) stops "Fig. 2" + "." matching inside "2.7".
 const FIG_CAPTION_LINE_RE =
-  /^\s*Fig\.?\s*\d+(?:\.\d+)*\s*(?:[.:—–-]\s*)?.+$/i;
+  /^\s*Fig(?:ure)?\.?\s*\d+(?:\.\d+)*(?!\.?\d)\s*(?:(?:[.:—–-]|\s[-–—])\s*[^?]*)?$/i;
 const PAGE_LINE_RE = /^\s*Page\s+\d+\s*$/i;
 const FIG_CAPTION_ANYWHERE_RE =
-  /(?:^|\n)\s*Fig\.?\s*\d+(?:\.\d+)*\s*[.:—–-]\s*[^\n]{3,160}/gi;
+  /(?:^|\n)\s*Fig\.?\s*\d+(?:\.\d+)*(?!\.?\d)\s*[:—–-]\s*[^\n?]{3,160}(?=\n|$)/gi;
 
 /** Remove textbook figure captions the model pasted into prose (figures render as cards). */
 function stripEmbeddedFigureLines(text: string): string {
