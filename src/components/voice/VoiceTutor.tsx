@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { spokenMathForDisplay } from "@/lib/spoken-math-display";
 import { Bot, Mic, MicOff, PhoneOff, Send, Square, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -118,7 +119,7 @@ function MessageBubble({
             {isUser ? (
               line.text
             ) : line.text ? (
-              <TutorMessageProse text={line.text} className="break-words tutor-message-content" />
+              <TutorMessageProse text={spokenMathForDisplay(line.text)} className="break-words tutor-message-content" />
             ) : null}
             {images.length > 0 ? (
               <TextbookImageGallery

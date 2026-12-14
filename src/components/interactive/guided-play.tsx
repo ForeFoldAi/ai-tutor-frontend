@@ -17,6 +17,11 @@ export interface PlayStep {
   values: Record<string, number>;
   /** What to notice — one short sentence for a Class 6–10 student. */
   say: string;
+  /**
+   * The same sentence worked out from the values on screen. A caption fixed when the panel
+   * opened went stale once the student moved another slider ("Land on = 24" beside 20 + 5 = 25).
+   */
+  sayLive?: (values: Record<string, number>) => string;
   /** Pause on this moment after the motion finishes (ms). */
   holdMs?: number;
 }
@@ -45,6 +50,15 @@ function prefersReducedMotion(): boolean {
     return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   } catch {
     return false;
+  }
+}
+
+function captionFor(step: PlayStep | undefined, values: Record<string, number>): string {
+  if (!step) return "";
+  try {
+    return step.sayLive?.(values) || step.say;
+  } catch {
+    return step.say;
   }
 }
 
@@ -196,7 +210,7 @@ export function useGuidedPlay({
     done,
     paused,
     stepIndex,
-    caption: stepIndex >= 0 ? steps[stepIndex]?.say ?? "" : "",
+    caption: stepIndex >= 0 ? captionFor(steps[stepIndex], values) : "",
     phase,
     start,
     togglePause,

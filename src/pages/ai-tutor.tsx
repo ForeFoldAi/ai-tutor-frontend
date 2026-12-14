@@ -77,6 +77,7 @@ import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
 import { STUDENT_DASHBOARD_KEY } from "@/hooks/use-student-dashboard";
 import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
 import { ChapterResumeCard, CurrentTopicLine } from "@/components/learning/chapter-resume-card";
+import { AnswerFooter } from "@/components/learning/answer-footer";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -111,6 +112,9 @@ interface Message {
   channel?: "text" | "voice";
   /** The chapter topic / part this answer taught (chip above the answer). */
   topicTag?: TopicPointerApi | null;
+  /** Every equation was checked (SymPy) or the answer was solved exactly — "Checked ✓". */
+  checked?: boolean;
+  rating?: "up" | "down";
 }
 
 function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
@@ -125,6 +129,8 @@ function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
   if (m.isError) x.is_error = true;
   if (m.channel) x.channel = m.channel;
   if (m.topicTag) x.topic_tag = m.topicTag;
+  if (m.checked) x.checked = true;
+  if (m.rating) x.rating = m.rating;
   return Object.keys(x).length ? x : undefined;
 }
 
@@ -169,6 +175,8 @@ function mapApiMessages(rows: TutorChatMessageApi[]): Message[] {
         isError: x.is_error || NON_ANSWER_TEXTS.has(m.content.trim()),
         channel: x.channel,
         topicTag: x.topic_tag ?? undefined,
+        checked: x.checked === true || undefined,
+        rating: x.rating,
       };
     });
 }
@@ -322,6 +330,7 @@ type AnswerMeta = {
   grounded?: boolean;
   llm_failed?: boolean;
   topic_tag?: TopicPointerApi | null;
+  checked?: boolean;
 };
 
 async function streamChapterChatMessage(
@@ -388,6 +397,9 @@ async function streamChapterChatMessage(
       experiment?: ScienceExperiment;
       clean_answer?: string;
       stage?: string;
+      equations_checked?: number;
+      equations_verified?: boolean;
+      math_engine_solved?: boolean;
     } & TutorTurnState &
       OverviewContinue &
       AnswerMeta;
@@ -427,6 +439,9 @@ async function streamChapterChatMessage(
           grounded: typeof evt.grounded === "boolean" ? evt.grounded : undefined,
           llm_failed: evt.llm_failed === true,
           topic_tag: evt.topic_tag && typeof evt.topic_tag === "object" ? evt.topic_tag : undefined,
+          checked:
+            evt.math_engine_solved === true ||
+            (evt.equations_verified === true && Number(evt.equations_checked ?? 0) > 0),
         },
       );
     }
@@ -1132,6 +1147,7 @@ export default function AITutorPage() {
               grounded: answerMeta.grounded,
               isError: answerMeta.llm_failed || undefined,
               topicTag: answerMeta.topic_tag ?? undefined,
+              checked: answerMeta.checked || undefined,
             };
             return { ...c, messages };
           }
@@ -1155,6 +1171,7 @@ export default function AITutorPage() {
             grounded: answerMeta.grounded,
             isError: answerMeta.llm_failed || undefined,
             topicTag: answerMeta.topic_tag ?? undefined,
+            checked: answerMeta.checked || undefined,
           },
         ];
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
@@ -1411,6 +1428,23 @@ export default function AITutorPage() {
 
   const formatClassLabel = (classLevel: string) =>
     classLevel.replace("CLASS_", "Class ");
+
+  /** Keep the thumbs rating with the message (saved with the chat, so it survives a reload). */
+  const rateMessage = (messageId: string, rating: "up" | "down") => {
+    if (!activeConversation) return;
+    const messages = activeConversation.messages.map((m) =>
+      m.id === messageId ? { ...m, rating } : m,
+    );
+    const conv = { ...activeConversation, messages };
+    setActiveConversation(conv);
+    setConversations((prev) => prev.map((c) => (c.id === conv.id ? conv : c)));
+    if (primaryChapterId != null && !Number.isNaN(primaryChapterId)) {
+      persistChapterChat(primaryChapterId, messages, chapterCtx?.subject ?? "", {
+        threadId: conv.id,
+        activeThreadId: conv.id,
+      });
+    }
+  };
 
   const selectConversation = (conv: Conversation) => {
     setActiveConversation(conv);
@@ -1776,6 +1810,39 @@ export default function AITutorPage() {
                       >
                         Not found in your chapter — this is a general explanation.
                       </p>
+                    ) : null}
+                    {message.role === "assistant" &&
+                    !message.isError &&
+                    message.content.trim() &&
+                    messageIndex > 0 &&
+                    !(
+                      isStreaming &&
+                      message.id ===
+                        activeConversation.messages[activeConversation.messages.length - 1].id
+                    ) ? (
+                      <AnswerFooter
+                        checked={message.checked}
+                        rating={message.rating}
+                        question={(() => {
+                          for (let i = messageIndex - 1; i >= 0; i--) {
+                            const prev = activeConversation.messages[i];
+                            if (prev.role === "user") return prev.content;
+                          }
+                          return "";
+                        })()}
+                        answer={message.content}
+                        previousAnswer={(() => {
+                          for (let i = messageIndex - 1; i >= 0; i--) {
+                            const prev = activeConversation.messages[i];
+                            if (prev.role === "assistant" && !prev.isError) return prev.content;
+                          }
+                          return "";
+                        })()}
+                        subject={chapterCtx?.subject}
+                        classLevel={chapterCtx?.classLevel}
+                        chapter={chapterCtx?.chapterNames?.[0]}
+                        onRated={(rating) => rateMessage(message.id, rating)}
+                      />
                     ) : null}
                     {message.role === "assistant" &&
                     message.continuePart &&

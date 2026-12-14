@@ -118,7 +118,7 @@ export function evaluateIncomingTranscript(
   threshold = ECHO_SIMILARITY_THRESHOLD,
 ): { verdict: TranscriptVerdict; similarity: number } {
   const trimmed = (transcript || "").trim();
-  if (!trimmed || trimmed.length < 2 || !isMeaningfulVoiceTranscript(trimmed)) {
+  if (!trimmed || !isMeaningfulVoiceTranscript(trimmed)) {
     return { verdict: "discarded", similarity: 0 };
   }
   const similarity = textSimilarity(trimmed, recentAiSpeech);

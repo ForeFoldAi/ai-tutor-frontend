@@ -295,6 +295,28 @@ export default function VoiceTutorPage() {
         </div>
       )}
 
+      {voice.poorNetwork && scope ? (
+        <div
+          className="flex flex-wrap items-center justify-center gap-2 border-b bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          role="status"
+          data-testid="voice-poor-network"
+        >
+          <span>Your connection looks weak for a voice call.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="button-switch-to-text"
+            onClick={() => {
+              void voice.end();
+              const params = new URLSearchParams(window.location.search);
+              params.delete("greet");
+              setLocation(`/ai-tutor?${params.toString()}`);
+            }}
+          >
+            Continue in text chat
+          </Button>
+        </div>
+      ) : null}
       <main className="flex-1 min-h-0 overflow-hidden w-full">
         <VoiceTutor
           subject={subjectLabel}

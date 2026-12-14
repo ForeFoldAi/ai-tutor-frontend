@@ -60,6 +60,24 @@ export function useVoiceTutor(opts: {
 }) {
   const [state, setState] = useState<VoiceState>("IDLE");
   const [error, setError] = useState("");
+  /** Voice can't work on this connection — the page offers text chat instead (Phase 6, item 31). */
+  const [poorNetwork, setPoorNetwork] = useState(false);
+  useEffect(() => {
+    type NetInfo = { effectiveType?: string; saveData?: boolean; addEventListener?: Function; removeEventListener?: Function };
+    const conn = (navigator as Navigator & { connection?: NetInfo }).connection;
+    const check = () => {
+      const slow = conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g";
+      setPoorNetwork((prev) => prev || slow || !navigator.onLine);
+    };
+    const offline = () => setPoorNetwork(true);
+    check();
+    window.addEventListener("offline", offline);
+    conn?.addEventListener?.("change", check);
+    return () => {
+      window.removeEventListener("offline", offline);
+      conn?.removeEventListener?.("change", check);
+    };
+  }, []);
   const [hint, setHint] = useState("");
   const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
   const [muted, setMuted] = useState(false);
@@ -212,6 +230,7 @@ export function useVoiceTutor(opts: {
   const failConnect = useCallback(
     (message: string) => {
       setError(message);
+      if (message === MSG.voiceConnection) setPoorNetwork(true);
       setState("ERROR");
       setHint("");
       teardown();
@@ -835,5 +854,6 @@ export function useVoiceTutor(opts: {
     interrupt,
     end,
     sendText,
+    poorNetwork,
   };
 }

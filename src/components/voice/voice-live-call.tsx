@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { spokenMathForDisplay } from "@/lib/spoken-math-display";
 import {
   Bot,
   ChevronDown,
@@ -215,7 +216,7 @@ function MessageBubble({
           </div>
         ) : (
           <AssistantMessageContent
-            content={entry.text || ""}
+            content={spokenMathForDisplay(entry.text || "")}
             relatedImages={images}
             mathLesson={entry.mathLesson}
             scienceExperiment={entry.scienceExperiment}
@@ -282,7 +283,7 @@ function StreamingBubble({
           </div>
         ) : (
           <AssistantMessageContent
-            content={streamingAssistantText}
+            content={spokenMathForDisplay(streamingAssistantText)}
             relatedImages={streamingImages}
             mathLesson={streamingMathLesson}
             scienceExperiment={streamingScienceExperiment}

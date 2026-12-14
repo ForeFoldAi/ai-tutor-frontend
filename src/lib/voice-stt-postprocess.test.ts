@@ -14,3 +14,5 @@ assert.equal(isMeaningfulVoiceTranscript("yes"), true);
 assert.equal(isMeaningfulVoiceTranscript("you"), false);
 
 console.log("voice-stt-postprocess.test.ts ok");
+
+for (const n of ["6", "Six.", "15", "ten", "minus 3"]) assert.equal(isMeaningfulVoiceTranscript(n), true, n);

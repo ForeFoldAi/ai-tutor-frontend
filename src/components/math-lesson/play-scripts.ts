@@ -33,13 +33,48 @@ function pythagorasSteps(spec: VisualizationSpec, values: Record<string, number>
   ];
 }
 
+/**
+ * Show the jump the panel opened on (start → start + jump), not a sweep of "Start at" to its
+ * maximum: the sweep left a student asked about 4 + 5 + 6 looking at 20 + 5.
+ */
+function numberLineSteps(spec: VisualizationSpec, values: Record<string, number>): PlayStep[] {
+  const ids = new Set((spec.sliders ?? []).map((s) => s.id));
+  if (!ids.has("start") || !ids.has("jump")) return [];
+  const start = Math.round(values.start ?? 0);
+  const jump = Math.round(values.jump ?? 0);
+  if (!jump) return [];
+  const dir = (j: number) => (j >= 0 ? "right (adding)" : "left (subtracting)");
+  const land = (v: Record<string, number>) => Math.round(v.start ?? start) + Math.round(v.jump ?? jump);
+  return [
+    {
+      values: { start, jump: 0 },
+      say: `Start at the blue dot on ${start}.`,
+      sayLive: (v) => `Start at the blue dot on ${Math.round(v.start ?? start)}.`,
+      holdMs: 1800,
+    },
+    {
+      values: { start, jump },
+      say: `Jump ${Math.abs(jump)} steps ${dir(jump)} and land on ${start + jump}.`,
+      sayLive: (v) => {
+        const j = Math.round(v.jump ?? jump);
+        return `Jump ${Math.abs(j)} steps ${dir(j)} and land on ${land(v)}.`;
+      },
+      holdMs: 3200,
+    },
+  ];
+}
+
 const SCRIPTS: Record<string, (spec: VisualizationSpec, v: Record<string, number>) => PlayStep[]> = {
   pythagoras: pythagorasSteps,
+  "number-line": numberLineSteps,
 };
 
 export function mathSteps(spec: VisualizationSpec, values: Record<string, number>): PlayStep[] {
   const type = (spec.visualizationType ?? "").toLowerCase();
-  if (SCRIPTS[type]) return SCRIPTS[type](spec, values);
+  if (SCRIPTS[type]) {
+    const scripted = SCRIPTS[type](spec, values);
+    if (scripted.length) return scripted;
+  }
   const slider = (spec.sliders ?? []).find((s) => Number(s.max ?? 0) > Number(s.min ?? 0));
   if (!slider) return [];
   const calc = (spec.liveCalculations ?? [])[0];
@@ -49,11 +84,17 @@ export function mathSteps(spec: VisualizationSpec, values: Record<string, number
     const step = Number(slider.step ?? 1) || 1;
     const v = Math.round(raw / step) * step;
     const next = { ...values, [slider.id]: v };
-    let say = `${slider.label} = ${fmt(v)} — watch how the picture changes.`;
-    if (calc) {
-      const out = evaluateFormula(calc.formula, buildVariableMap(next, {}));
-      if (out != null && Number.isFinite(out)) say = `${slider.label} = ${fmt(v)}, so ${calc.label} = ${formatCalcValue(out, calc.unit)}.`;
-    }
-    return { values: { [slider.id]: v }, say };
+    const sayFor = (vals: Record<string, number>) => {
+      const shown = vals[slider.id] ?? v;
+      if (calc) {
+        const out = evaluateFormula(calc.formula, buildVariableMap(vals, {}));
+        if (out != null && Number.isFinite(out)) {
+          return `${slider.label} = ${fmt(shown)}, so ${calc.label} = ${formatCalcValue(out, calc.unit)}.`;
+        }
+      }
+      return `${slider.label} = ${fmt(shown)} — watch how the picture changes.`;
+    };
+    // Live for the other sliders only; the swept one reads its target, not a mid-tween 6.37.
+    return { values: { [slider.id]: v }, say: sayFor(next), sayLive: (vals) => sayFor({ ...vals, [slider.id]: v }) };
   });
 }

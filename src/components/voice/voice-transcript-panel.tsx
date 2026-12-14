@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { spokenMathForDisplay } from "@/lib/spoken-math-display";
 import { Bot, Paperclip, Send, Sparkles, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -158,7 +159,7 @@ export function VoiceTranscriptPanel({
                     ) : (
                       <div className="flex w-full min-w-0 flex-col" data-layout="text-top-images-row">
                         <TutorMessageProse
-                          text={streamingAssistantText}
+                          text={spokenMathForDisplay(streamingAssistantText)}
                           className="break-words text-slate-200 tutor-message-content"
                         >
                           <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-indigo-400 align-middle" />
@@ -311,7 +312,7 @@ function TranscriptBubble({
             data-layout="text-top-images-row"
           >
             {entry.text ? (
-              <TutorMessageProse text={entry.text} className="break-words tutor-message-content" />
+              <TutorMessageProse text={spokenMathForDisplay(entry.text)} className="break-words tutor-message-content" />
             ) : null}
             {hasImages ? (
               <TextbookImageGallery
