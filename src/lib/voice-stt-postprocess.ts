@@ -68,9 +68,28 @@ export function isWhisperHallucination(text: string): boolean {
   return false;
 }
 
+const NUMBER_WORDS = new Set(
+  (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " +
+    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety " +
+    "hundred thousand million half"
+  ).split(" "),
+);
+
+/** A bare spoken number ("6", "Fifteen.", "minus 3") — a quiz answer, never noise. Mirrors the voice server. */
+export function isNumericAnswer(text: string): boolean {
+  const words = (text || "")
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\w−-]+|[^\w%]+$/g, "").toLowerCase())
+    .filter((w) => w && !["minus", "negative", "and", "point", "a"].includes(w));
+  if (!words.length || words.length > 4) return false;
+  return words.every((w) => /^[-−]?\d+(?:[.,/]\d+)?%?$/.test(w) || NUMBER_WORDS.has(w));
+}
+
 /** Reject punctuation-only STT and Whisper silence artifacts before committing a turn. */
 export function isMeaningfulVoiceTranscript(text: string): boolean {
   const raw = text.trim();
+  if (isNumericAnswer(raw)) return true;
   if (raw.length < 2) return false;
   if (isWhisperHallucination(raw)) return false;
   if (!/[a-zA-Z0-9]/.test(raw)) return false;

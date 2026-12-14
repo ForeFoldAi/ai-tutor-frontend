@@ -144,6 +144,24 @@ export interface TutorChatExtrasApi {
   is_error?: boolean;
   channel?: "text" | "voice";
   topic_tag?: TopicPointerApi | null;
+  /** Every equation in the answer was checked, or the answer was solved exactly. */
+  checked?: boolean;
+  /** The student's thumbs up / down on this answer. */
+  rating?: "up" | "down";
+}
+
+/** Thumbs up / down on one tutor answer; thumbs-down answers are reviewed and added to the test set. */
+export async function sendAnswerFeedback(body: {
+  rating: "up" | "down";
+  question: string;
+  answer: string;
+  previous_answer?: string;
+  subject_name?: string;
+  class_level?: string;
+  chapter?: string;
+  channel?: "chat" | "voice";
+}): Promise<{ ok: boolean }> {
+  return apiFetch("/auth/chat/feedback", { method: "POST", body: JSON.stringify(body) });
 }
 
 export interface TutorChatMessageApi {
