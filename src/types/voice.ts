@@ -64,3 +64,28 @@ export type VoiceConversationTurn = {
 };
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
+
+/** Topic lesson mode (voice server lesson_step event): where the student is and what to note down. */
+export type LessonCard = {
+  topicIndex: number;
+  topicTitle: string;
+  totalTopics: number;
+  step: number;
+  totalSteps: number;
+  phase: "hook" | "check" | "explain_back" | "exam" | "done";
+  title: string;
+  keyPoints: string[];
+  keyTerms: { term: string; meaning: string }[];
+  question?: string;
+  summary?: string[];
+  score?: { correct: number; asked: number };
+  sideQuestion?: boolean;
+  roadmap?: string[];
+  hardTerms?: { term: string; meaning: string }[];
+  interactive?: {
+    kind: "science_experiment" | "math_lesson";
+    query: string;
+    experimentType?: string;
+    topicKey?: string;
+  };
+};

@@ -14,7 +14,10 @@
     "test:e2e:auth": "playwright test tests/e2e/auth.setup.ts",
     "test:e2e:update": "playwright test --update-snapshots",
     "deploy": "npx vercel",
-    "deploy:prod": "npx vercel --prod"
+    "deploy:prod": "npx vercel --prod",
+    "sync:topic-lesson": "node scripts/sync-topic-lesson.mjs",
+    "test:topic-lesson": "npx tsx src/lib/text-lesson.test.ts",
+    "test:lesson-scene": "npx tsx src/components/lesson-scene/scene-math.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

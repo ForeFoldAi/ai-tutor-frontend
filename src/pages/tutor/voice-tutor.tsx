@@ -21,6 +21,8 @@ import { useAuthStore } from "@/lib/auth-store";
 import { chapterSelectionPath } from "@/lib/tutor-chapter-nav";
 import { useStudySession } from "@/hooks/use-study-session";
 import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
+import { ReplyModeToggle } from "@/components/learning/reply-mode-toggle";
+import type { TutorReplyMode } from "@/lib/text-lesson";
 import { CurrentTopicLine } from "@/components/learning/chapter-resume-card";
 
 export default function VoiceTutorPage() {
@@ -71,7 +73,9 @@ export default function VoiceTutorPage() {
     };
   }, [primaryChapterId]);
 
-  const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns });
+  /** Normal reply / Topic lesson toggle; each visit starts on Normal reply. */
+  const [replyMode, setReplyMode] = useState<TutorReplyMode>("normal");
+  const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns, replyMode });
 
   // Keep the spoken conversation: saved as its own thread in this chapter's chat history.
   const savedTranscriptRef = useRef(0);
@@ -214,7 +218,11 @@ export default function VoiceTutorPage() {
             <span className="truncate">{subjectLabel} Tutor</span>
           </div>
           {primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
-            <CurrentTopicLine chapterId={primaryChapterId} className="hidden max-w-[16rem] md:flex" />
+            <CurrentTopicLine
+              chapterId={primaryChapterId}
+              className="hidden max-w-[16rem] md:flex"
+              activeTopicTitle={voice.lessonCard?.topicTitle}
+            />
           ) : null}
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
             <span className="text-border">·</span>
@@ -266,6 +274,7 @@ export default function VoiceTutorPage() {
               onPickTopic={isLive ? (title, mode) => void voice.sendText(topicPickPrompt(title, mode)) : undefined}
             />
           ) : null}
+          {scope ? <ReplyModeToggle value={replyMode} onChange={setReplyMode} /> : null}
           {scope && primaryChapterId != null ? (
             <Button
               variant="outline"
@@ -324,6 +333,7 @@ export default function VoiceTutorPage() {
           error={voice.error || (scope ? "" : "Pick a class and subject in Learning Studio first.")}
           hint={voice.hint}
           transcript={voice.transcript}
+          lessonCard={voice.lessonCard}
           accessToken={token}
           muted={voice.muted}
           level={voice.level}

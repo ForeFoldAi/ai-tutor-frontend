@@ -17,6 +17,7 @@ import {
   TutorLabChatCue,
   type TutorLabPayload,
 } from "@/components/tutor-lab-dock";
+import { LessonGlossary } from "@/components/learning/lesson-progress";
 import type { MathLesson } from "@/types/math-lesson";
 import { cleanTutorDisplayContent, stripMathLessonBlock } from "@/types/math-lesson";
 import type { ScienceExperiment } from "@/types/science-experiment";
@@ -701,6 +702,7 @@ export function AssistantMessageContent({
   labPlacement = "inline",
   activeLabKey = null,
   onOpenLab,
+  glossaryTerms,
 }: {
   content: string;
   relatedImages?: RelatedTextbookImage[];
@@ -721,6 +723,8 @@ export function AssistantMessageContent({
   labPlacement?: "inline" | "dock";
   activeLabKey?: string | null;
   onOpenLab?: (lab: TutorLabPayload) => void;
+  /** Hard words for the current lesson step — shown inside the bubble. */
+  glossaryTerms?: { term: string; meaning: string }[];
 }) {
   const images = relatedImages ?? [];
   const showImages = images.length > 0;
@@ -811,6 +815,9 @@ export function AssistantMessageContent({
     </div>
   );
 
+  const glossary =
+    !isStreaming && glossaryTerms?.length ? <LessonGlossary terms={glossaryTerms} /> : null;
+
   // Dock cue sits inside the reply bubble so it reads with the tutor text.
   // Full math/science panels stay outside so they keep a clear workspace.
   if (bodyClassName) {
@@ -825,6 +832,7 @@ export function AssistantMessageContent({
       >
         <div className={cn(bodyClassName, "flex flex-col w-full min-w-0")}>
           {body}
+          {glossary}
           {cueInBubble ? interactive : null}
         </div>
         {cueInBubble ? null : interactive}
@@ -835,6 +843,7 @@ export function AssistantMessageContent({
   return (
     <div className="flex flex-col w-full min-w-0">
       {body}
+      {glossary}
       {interactive}
     </div>
   );

@@ -1,7 +1,7 @@
 /**
  * Geometry shape builders, area/volume models and data / probability charts.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { VisualizationSpec } from "@/types/math-lesson";
@@ -357,9 +357,20 @@ function segmentsCross(p1: Pt, p2: Pt, p3: Pt, p4: Pt) {
 
 export function QuadrilateralMorphViz({ spec }: TopicVizProps) {
   // Open on the shape the student asked about (a kite question shows a kite).
-  const [P, setP] = useState<Pt[]>(QUAD_PRESETS[spec?.initialShape ?? ""] ?? QUAD_PRESETS.Trapezium);
+  // Lesson steps pass initialShape from the step text (rhombus / square / …).
+  const shapeKey = spec?.initialShape ?? "";
+  const [P, setP] = useState<Pt[]>(() => QUAD_PRESETS[shapeKey] ?? QUAD_PRESETS.Trapezium);
   const [active, setActive] = useState<number | null>(null);
   const [showDiag, setShowDiag] = useState<boolean>(Boolean(spec?.showDiagonals));
+
+  useEffect(() => {
+    const next = QUAD_PRESETS[shapeKey];
+    if (next) setP(next.map((p) => ({ ...p })));
+  }, [shapeKey]);
+
+  useEffect(() => {
+    setShowDiag(Boolean(spec?.showDiagonals));
+  }, [spec?.showDiagonals]);
   const G = { x: P.reduce((s, p) => s + p.x, 0) / 4, y: P.reduce((s, p) => s + p.y, 0) / 4 };
   const next = (i: number) => P[(i + 1) % 4];
   const prev = (i: number) => P[(i + 3) % 4];

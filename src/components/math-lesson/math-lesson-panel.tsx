@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { renderTutorText } from "@/lib/render-tutor-text";
+import { renderMathExpression, renderTutorText } from "@/lib/render-tutor-text";
 import type { MathLesson, WorkedSolution } from "@/types/math-lesson";
 import { MathInteractiveVisualization } from "./math-interactive-visualization";
 import { SIGNATURE } from "./design-tokens";
@@ -94,6 +94,9 @@ function AssessmentBlock({ questions }: { questions: MathLesson["assessment"] })
   );
 }
 
+/** The worked-solution card is always white, so its text colours must not follow the dark theme. */
+const CARD_MUTED = "#5b5b66";
+
 function WorkedSolutionCard({ ws }: { ws: WorkedSolution }) {
   const steps = ws.steps ?? [];
   const [shown, setShown] = useState(steps.length ? 1 : 0);
@@ -107,18 +110,18 @@ function WorkedSolutionCard({ ws }: { ws: WorkedSolution }) {
     >
       <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: SIGNATURE.blue }}>
         <ClipboardList className="h-4 w-4" />
-        {ws.title}
+        {renderMathExpression(ws.title)}
       </div>
       {ws.given?.length ? (
         <div className="flex flex-wrap gap-1.5 text-xs">
-          <span className="font-medium text-muted-foreground self-center">Given</span>
+          <span className="font-medium self-center" style={{ color: CARD_MUTED }}>Given</span>
           {ws.given.map((g, i) => (
             <span
               key={i}
-              className="rounded-md border bg-muted/30 px-2.5 py-1 tabular-nums"
-              style={{ borderColor: "#e4e4ea" }}
+              className="rounded-md border px-2.5 py-1 tabular-nums"
+              style={{ borderColor: "#e4e4ea", background: "#f4f4f7", color: "#1a1a1f" }}
             >
-              {g.label} = <strong>{g.value}</strong>
+              {renderMathExpression(g.label)} = <strong>{renderMathExpression(g.value)}</strong>
             </span>
           ))}
         </div>
@@ -127,9 +130,9 @@ function WorkedSolutionCard({ ws }: { ws: WorkedSolution }) {
         className="rounded-lg px-3 py-2 text-center"
         style={{ background: `${SIGNATURE.blue}0c` }}
       >
-        <div className="text-[11px] font-medium text-muted-foreground mb-0.5">Formula</div>
+        <div className="text-[11px] font-medium mb-0.5" style={{ color: CARD_MUTED }}>Formula</div>
         <div className="text-base font-bold tracking-wide tabular-nums sm:text-lg" style={{ color: "#1a1a1f" }}>
-          {ws.formula}
+          {renderMathExpression(ws.formula)}
         </div>
       </div>
       {steps.length ? (
@@ -143,14 +146,14 @@ function WorkedSolutionCard({ ws }: { ws: WorkedSolution }) {
                 {i + 1}
               </span>
               <div className="min-w-0">
-                <div className="text-xs text-muted-foreground leading-snug">{st.text}</div>
+                <div className="text-xs leading-snug" style={{ color: CARD_MUTED }}>{renderTutorText(st.text)}</div>
                 <div className="text-sm sm:text-base font-semibold tabular-nums mt-0.5" style={{ color: "#1a1a1f" }}>
-                  {st.show}
+                  {renderMathExpression(st.show)}
                   {st.result ? (
                     <>
                       {" = "}
                       <span style={{ color: st.result === "?" ? SIGNATURE.orange : SIGNATURE.green }}>
-                        {st.result === "?" ? "? (your turn)" : st.result}
+                        {st.result === "?" ? "? (your turn)" : renderMathExpression(st.result)}
                       </span>
                     </>
                   ) : null}
@@ -218,6 +221,7 @@ export function MathLessonWorkspace({ lesson, className, docked = false }: MathL
 
       {lesson.visualization ? (
         <MathInteractiveVisualization
+          key={`${lesson.visualization.visualizationType}-${lesson.visualization.initialShape || ""}-${lesson.visualization.showDiagonals ? "d" : ""}`}
           spec={lesson.visualization}
           classLevel={lesson.classLevel}
           hideChrome={docked}
