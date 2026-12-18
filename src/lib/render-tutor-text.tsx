@@ -533,3 +533,17 @@ if (import.meta.env.DEV) {
     "sanitizeTutorDisplayText: `*` between maths terms becomes ×, emphasis untouched",
   );
 }
+
+/**
+ * Render a whole maths expression (formula / worked-step line). Strings that
+ * already use `$…$` delimiters go through renderTutorText; strings with bare
+ * LaTeX commands (`\frac{3}{4} \times 100`) are typeset as one KaTeX span so
+ * `=` and numbers between commands stay inside the formula; plain text
+ * (`Area = l × b`) is returned unchanged.
+ */
+export function renderMathExpression(text: string): ReactNode {
+  if (!text) return text;
+  if (/\$|\\\(|\\\[/.test(text)) return renderTutorText(text);
+  if (!/\\[a-zA-Z]/.test(text)) return text;
+  return renderKaTeX(text, false, 0);
+}

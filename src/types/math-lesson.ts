@@ -1,3 +1,4 @@
+import type { LessonScene } from "@/components/lesson-scene/scene-math";
 export interface SliderSpec {
   id: string;
   label: string;
@@ -124,6 +125,8 @@ export interface FinanceSpec {
 
 export interface VisualizationSpec {
   visualizationType: string;
+  /** `lesson-scene`: a checked step-by-step picture for a lesson step (see components/lesson-scene). */
+  lessonScene?: LessonScene;
   title: string;
   /** Shape panels: preset to open on (e.g. "Kite"). */
   initialShape?: string;

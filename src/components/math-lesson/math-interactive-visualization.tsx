@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LessonScenePlayer } from "@/components/lesson-scene/lesson-scene-player";
+import { isUsableScene } from "@/components/lesson-scene/scene-math";
 import { GuidedPlayBar, useGuidedPlay } from "@/components/interactive/guided-play";
 import { mathSteps } from "./play-scripts";
 import { Slider } from "@/components/ui/slider";
@@ -881,6 +883,12 @@ export function MathInteractiveVisualization({ spec, classLevel, hideChrome = fa
       {body}
     </div>
   );
+
+  if (vType === "lesson-scene") {
+    return isUsableScene(spec.lessonScene)
+      ? shell(<LessonScenePlayer scene={spec.lessonScene} palette={palette} />)
+      : null;
+  }
 
   if (scene) {
     return shell(

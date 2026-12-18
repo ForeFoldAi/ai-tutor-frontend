@@ -3,7 +3,6 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,6 +75,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
 import { STUDENT_DASHBOARD_KEY } from "@/hooks/use-student-dashboard";
 import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
+import { LESSON_ACTIONS, LessonProgress } from "@/components/learning/lesson-progress";
+import { textLessonTurn, type TextLesson, type TutorReplyMode } from "@/lib/text-lesson";
+import { ReplyModeToggle } from "@/components/learning/reply-mode-toggle";
+import {
+  lessonCard as lessonCardFor,
+  sceneMathLesson,
+  type LessonCard as LessonCardData,
+  type LessonInteractive,
+} from "@/lib/topic-lesson";
 import { ChapterResumeCard, CurrentTopicLine } from "@/components/learning/chapter-resume-card";
 import { AnswerFooter } from "@/components/learning/answer-footer";
 import {
@@ -115,6 +123,8 @@ interface Message {
   /** Every equation was checked (SymPy) or the answer was solved exactly — "Checked ✓". */
   checked?: boolean;
   rating?: "up" | "down";
+  /** Topic lesson step this answer belongs to: progress + quick replies under it. */
+  lessonCard?: LessonCardData;
 }
 
 function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
@@ -131,6 +141,7 @@ function extrasFromMessage(m: Message): TutorChatExtrasApi | undefined {
   if (m.topicTag) x.topic_tag = m.topicTag;
   if (m.checked) x.checked = true;
   if (m.rating) x.rating = m.rating;
+  if (m.lessonCard) x.lesson_card = m.lessonCard;
   return Object.keys(x).length ? x : undefined;
 }
 
@@ -177,6 +188,8 @@ function mapApiMessages(rows: TutorChatMessageApi[]): Message[] {
         topicTag: x.topic_tag ?? undefined,
         checked: x.checked === true || undefined,
         rating: x.rating,
+        lessonCard:
+          x.lesson_card && typeof x.lesson_card === "object" ? (x.lesson_card as LessonCardData) : undefined,
       };
     });
 }
@@ -333,6 +346,43 @@ type AnswerMeta = {
   checked?: boolean;
 };
 
+/** Resolve a lesson-step interactive (lab / math visual) without a free-form chat turn. */
+async function resolveLessonInteractive(
+  interactive: LessonInteractive,
+  ctx: ChapterContext,
+  signal?: AbortSignal,
+): Promise<{ mathLesson?: MathLesson | null; scienceExperiment?: ScienceExperiment | null } | null> {
+  try {
+    const res = await authFetch("/auth/topic-lesson/interactive", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: interactive.kind,
+        query: interactive.query,
+        experiment_type: interactive.experimentType,
+        topic_key: interactive.topicKey,
+        board: ctx.board,
+        class_level: ctx.classLevel,
+        subject_name: ctx.subject,
+        chapter_ids: ctx.chapterIds,
+        chapter: ctx.chapterNames[0] || "",
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      math_lesson?: MathLesson | null;
+      science_experiment?: ScienceExperiment | null;
+    };
+    return {
+      mathLesson: data.math_lesson ?? null,
+      scienceExperiment: data.science_experiment ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function streamChapterChatMessage(
   query: string,
   ctx: ChapterContext,
@@ -349,6 +399,7 @@ async function streamChapterChatMessage(
   imageIds?: string[],
   turnState?: TutorTurnState,
   signal?: AbortSignal,
+  lessonContext?: string,
 ): Promise<string> {
   const res = await authFetch("/auth/chat/stream", {
     method: "POST",
@@ -371,6 +422,7 @@ async function streamChapterChatMessage(
       prefers_short: turnState?.prefers_short ?? false,
       explained_points: turnState?.explained_points ?? undefined,
       overview_part: turnState?.overview_part ?? undefined,
+      lesson_context: lessonContext || undefined,
     }),
   });
 
@@ -521,6 +573,11 @@ export default function AITutorPage() {
   const lastVoicedMessageId = useRef<string | null>(null);
   const lastVoiceUrl = useRef<string | null>(null);
   const tutorTurnStateRef = useRef<Record<string, TutorTurnState>>({});
+  /** Topic lesson in progress, per conversation (lib/text-lesson.ts). */
+  const textLessonsRef = useRef<Record<string, TextLesson>>({});
+  const [lessonCardData, setLessonCardData] = useState<LessonCardData | null>(null);
+  /** Normal reply / Topic lesson toggle; each visit starts on Normal reply. */
+  const [replyMode, setReplyMode] = useState<TutorReplyMode>("normal");
   const saveFailedRef = useRef(false);
   const previewUrlsRef = useRef<string[]>([]);
   const startGreetingHandledRef = useRef(false);
@@ -554,6 +611,30 @@ export default function AITutorPage() {
       tutorTurnStateRef.current = {};
     }
   }, [turnStateKey]);
+
+  const lessonKey = primaryChapterId != null ? `tutorLesson:${primaryChapterId}` : null;
+  useEffect(() => {
+    if (!lessonKey) return;
+    try {
+      const raw = window.sessionStorage.getItem(lessonKey);
+      textLessonsRef.current = raw ? (JSON.parse(raw) as Record<string, TextLesson>) : {};
+    } catch {
+      textLessonsRef.current = {};
+    }
+  }, [lessonKey]);
+  const saveLessons = useCallback(() => {
+    if (!lessonKey) return;
+    try {
+      window.sessionStorage.setItem(lessonKey, JSON.stringify(textLessonsRef.current));
+    } catch {
+      /* quota / private mode: the lesson just won't survive a reload */
+    }
+  }, [lessonKey]);
+  const activeConversationId = activeConversation?.id;
+  useEffect(() => {
+    const l = activeConversationId ? textLessonsRef.current[activeConversationId] : undefined;
+    setLessonCardData(l && !l.paused ? lessonCardFor(l) : null);
+  }, [activeConversationId, lessonKey]);
 
   const saveTurnState = useCallback(() => {
     if (!turnStateKey) return;
@@ -938,7 +1019,7 @@ export default function AITutorPage() {
     }
   };
 
-  const sendMessage = async (content: string, opts?: { overviewPart?: number }) => {
+  const sendMessage = async (content: string, opts?: { overviewPart?: number; replyMode?: TutorReplyMode }) => {
     const trimmed = content.trim();
     const hasImage = Boolean(tutorImage.attached);
     if ((!trimmed && !hasImage) || isLoading || tutorImage.uploading) return;
@@ -1039,7 +1120,55 @@ export default function AITutorPage() {
         });
       };
 
-      if (chapterCtx) {
+      // Topic lesson mode: "start topic 4" / "next topic" / "Explain <topic title>" teaches the
+      // topic step by step; while it runs, messages are answers, commands or side questions.
+      const lessonTurn =
+        chapterCtx && trimmed && !imageIds.length && !opts?.overviewPart
+          ? await textLessonTurn(trimmed, textLessonsRef.current[conversation.id], chapterCtx, {
+              signal: streamController.signal,
+              onPreparing: () => setStreamStatus("Preparing your step-by-step lesson…"),
+              lastTutorText:
+                [...conversation.messages].reverse().find((m) => m.role === "assistant" && !m.isError)?.content || "",
+              mode: opts?.replyMode ?? replyMode,
+            }).catch(() => null)
+          : null;
+      if (lessonTurn?.kind === "reply") {
+        if (lessonTurn.lesson) textLessonsRef.current[conversation.id] = lessonTurn.lesson;
+        else delete textLessonsRef.current[conversation.id];
+        saveLessons();
+        setLessonCardData(lessonTurn.card);
+      }
+
+      // Progress + quick replies shown under this answer: the lesson step it teaches, or (after a
+      // side question) a Side-question chip so the body is not mistaken for a new step.
+      const messageLessonCard: LessonCardData | undefined =
+        lessonTurn?.kind === "reply"
+          ? (lessonTurn.card ?? undefined)
+          : lessonTurn?.kind === "resume"
+            ? lessonTurn.card
+            : undefined;
+      if (messageLessonCard) {
+        setActiveConversation((prev) => {
+          if (!prev) return prev;
+          const messages = [...prev.messages];
+          messages[messages.length - 1] = { ...messages[messages.length - 1], lessonCard: messageLessonCard };
+          return { ...prev, messages };
+        });
+      }
+
+      if (lessonTurn?.kind === "reply") {
+        fullContent = lessonTurn.text;
+        relatedImages = lessonTurn.images;
+        if (lessonTurn.scene) {
+          // Checked step picture from the lesson plan: shown at once, no lookup.
+          mathLesson = sceneMathLesson(lessonTurn.scene, chapterCtx?.classLevel || "") as unknown as MathLesson;
+        } else if (lessonTurn.interactive && chapterCtx) {
+          const panel = await resolveLessonInteractive(lessonTurn.interactive, chapterCtx, streamController.signal);
+          if (panel?.mathLesson) mathLesson = panel.mathLesson;
+          if (panel?.scienceExperiment) scienceExperiment = panel.scienceExperiment;
+        }
+        patchAssistant(fullContent, relatedImages, mathLesson, scienceExperiment);
+      } else if (chapterCtx) {
         const history = buildConversationHistory(
           updatedConversation.messages.filter((m) => m.id !== assistantMessage.id),
         );
@@ -1115,6 +1244,7 @@ export default function AITutorPage() {
           imageIds,
           { ...tutorTurnStateRef.current[conversation!.id], overview_part: opts?.overviewPart },
           streamController.signal,
+          lessonTurn?.kind === "resume" ? lessonTurn.lessonContext : undefined,
         );
         if (streamed.trim()) {
           fullContent = streamed;
@@ -1123,6 +1253,10 @@ export default function AITutorPage() {
           fullContent = streamController.signal.aborted ? STOPPED_TEXT : MSG.tutorError;
           answerMeta = { ...answerMeta, llm_failed: true };
           patchAssistant(fullContent);
+        } else if (lessonTurn?.kind === "resume" && lessonTurn.text) {
+          // Side question answered: back to the lesson question.
+          fullContent = `${fullContent}\n\n**${lessonTurn.text}**`;
+          patchAssistant(fullContent, relatedImages, mathLesson, scienceExperiment);
         }
         // No second "images only" request here: the stream's final related_images
         // already reflects the server's answer-aware pick, including "no figure fits".
@@ -1148,6 +1282,7 @@ export default function AITutorPage() {
               isError: answerMeta.llm_failed || undefined,
               topicTag: answerMeta.topic_tag ?? undefined,
               checked: answerMeta.checked || undefined,
+              lessonCard: messageLessonCard,
             };
             return { ...c, messages };
           }
@@ -1172,6 +1307,7 @@ export default function AITutorPage() {
             isError: answerMeta.llm_failed || undefined,
             topicTag: answerMeta.topic_tag ?? undefined,
             checked: answerMeta.checked || undefined,
+            lessonCard: messageLessonCard,
           },
         ];
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
@@ -1204,6 +1340,27 @@ export default function AITutorPage() {
       if (chatStreamAbortRef.current === streamController) chatStreamAbortRef.current = null;
       setIsLoading(false);
       setIsStreaming(false);
+    }
+  };
+
+  /**
+   * Normal reply pauses the running lesson (its progress is kept); switching back to
+   * Topic lesson continues it where the student stopped.
+   */
+  const changeReplyMode = (mode: TutorReplyMode) => {
+    if (mode === replyMode) return;
+    setReplyMode(mode);
+    const id = activeConversation?.id;
+    const lesson = id ? textLessonsRef.current[id] : undefined;
+    if (!id || !lesson || lesson.phase === "done") return;
+    if (mode === "normal" && !lesson.paused) {
+      textLessonsRef.current[id] = { ...lesson, paused: true };
+      saveLessons();
+      setLessonCardData(null);
+    } else if (mode === "lesson" && lesson.paused) {
+      // "continue topic N" resumes the paused lesson (lib/text-lesson.ts). replyMode is
+      // still "normal" in this render, so the mode is passed explicitly.
+      void sendMessage(`Continue topic ${lesson.topicIndex + 1}`, { replyMode: "lesson" });
     }
   };
 
@@ -1426,9 +1583,6 @@ export default function AITutorPage() {
     chapterCtx?.chapterNames[0] ||
     (chapterCtx?.chapterIds.length ? `Chapter ${chapterCtx.chapterIds.length}` : "Chapter");
 
-  const formatClassLabel = (classLevel: string) =>
-    classLevel.replace("CLASS_", "Class ");
-
   /** Keep the thumbs rating with the message (saved with the chat, so it survives a reload). */
   const rateMessage = (messageId: string, rating: "up" | "down") => {
     if (!activeConversation) return;
@@ -1504,7 +1658,10 @@ export default function AITutorPage() {
                   <span className="text-muted-foreground">{primaryChapterName}</span>
                 </p>
                 {primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
-                  <CurrentTopicLine chapterId={primaryChapterId} />
+                  <CurrentTopicLine
+                    chapterId={primaryChapterId}
+                    activeTopicTitle={lessonCardData?.topicTitle}
+                  />
                 ) : null}
               </>
             ) : (
@@ -1521,6 +1678,9 @@ export default function AITutorPage() {
               onOpenChange={setTopicsOpen}
               onPickTopic={(title, mode) => setInput(topicPickPrompt(title, mode))}
             />
+          )}
+          {chapterCtx && (
+            <ReplyModeToggle value={replyMode} onChange={changeReplyMode} disabled={isLoading} />
           )}
           {chapterCtx && primaryChapterId != null && !Number.isNaN(primaryChapterId) && (
             <Button
@@ -1570,17 +1730,6 @@ export default function AITutorPage() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-          {chapterCtx && (
-            <div className="hidden items-center gap-2 xl:flex">
-              <span className="text-xs text-muted-foreground sm:text-sm">
-                {chapterCtx.subject} {chapterCtx.board} · {formatClassLabel(chapterCtx.classLevel)}
-              </span>
-              <Badge variant="secondary" className="max-w-[140px] truncate text-xs font-medium">
-                {primaryChapterName}
-              </Badge>
-            </div>
-          )}
-
           <Button
             className="h-8 shrink-0 gap-1.5 bg-gradient-brand px-2.5 sm:h-9 sm:px-4"
             onClick={() => void createNewConversation()}
@@ -1777,6 +1926,13 @@ export default function AITutorPage() {
                         labPlacement="dock"
                         activeLabKey={activeLab?.key ?? null}
                         onOpenLab={setActiveLab}
+                        glossaryTerms={
+                          message.lessonCard?.phase === "check" &&
+                          !message.lessonCard.sideQuestion &&
+                          message.lessonCard.hardTerms?.length
+                            ? message.lessonCard.hardTerms
+                            : undefined
+                        }
                         bodyClassName="rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3.5 border border-primary/25 bg-[hsl(var(--ai-purple-light))] text-foreground shadow-sm w-full min-w-0 max-w-full overflow-x-hidden break-words"
                         isStreaming={
                           isStreaming &&
@@ -1800,6 +1956,14 @@ export default function AITutorPage() {
                         }
                       />
                     ) : null}
+                    {message.role === "assistant" && message.lessonCard && message.content.trim() ? (
+                      <LessonProgress
+                        card={message.lessonCard}
+                        showActions={false}
+                        disabled={isLoading}
+                        onSay={(text) => void sendMessage(text)}
+                      />
+                    ) : null}
                     {message.role === "assistant" &&
                     !message.isError &&
                     message.content.trim() &&
@@ -1811,16 +1975,65 @@ export default function AITutorPage() {
                         Not found in your chapter — this is a general explanation.
                       </p>
                     ) : null}
-                    {message.role === "assistant" &&
-                    !message.isError &&
-                    message.content.trim() &&
-                    messageIndex > 0 &&
-                    !(
-                      isStreaming &&
-                      message.id ===
-                        activeConversation.messages[activeConversation.messages.length - 1].id
-                    ) ? (
+                    {(() => {
+                      const isLatest =
+                        message.id ===
+                        activeConversation.messages[activeConversation.messages.length - 1].id;
+                      const hasFooter =
+                        message.role === "assistant" &&
+                        !message.isError &&
+                        !!message.content.trim() &&
+                        messageIndex > 0 &&
+                        !(isStreaming && isLatest);
+                      // Read aloud / Explain / Give / Summarize on the latest answer, on the
+                      // same row as the thumbs (buttons left, thumbs right).
+                      const actionRow =
+                        message.role === "assistant" && !isStreaming && isLatest ? (
+                    <div className="flex flex-wrap items-center justify-start gap-2" data-testid="answer-actions">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 sm:h-8 text-xs"
+                        onClick={handleVoiceButtonClick}
+                        disabled={isVoiceLoading && !isVoicePlaying}
+                        title={
+                          isVoicePlaying
+                            ? "Stop audio"
+                            : isVoiceLoading
+                              ? "Loading audio…"
+                              : "Play last answer as audio"
+                        }
+                        data-testid="button-play-voice"
+                      >
+                        {isVoicePlaying ? (
+                          <Square className="h-3 w-3 fill-current" />
+                        ) : isVoiceLoading ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Volume2 className="h-3 w-3" />
+                        )}
+                      </Button>
+                      {quickActions.map((action, i) => (
+                        <Button
+                          key={i}
+                          variant="outline"
+                          size="sm"
+                          className="h-7 sm:h-8 shrink-0 whitespace-nowrap text-xs"
+                          onClick={() => handleQuickAction(action.prompt)}
+                          disabled={isLoading}
+                          data-testid={`quick-action-${i}`}
+                        >
+                          <action.icon className="mr-1 h-3 w-3 shrink-0" />
+                          {action.label}
+                        </Button>
+                      ))}
+                    </div>
+                        ) : null;
+                      return (
+                        <>
+                          {hasFooter ? (
                       <AnswerFooter
+                        leading={actionRow}
                         checked={message.checked}
                         rating={message.rating}
                         question={(() => {
@@ -1843,7 +2056,15 @@ export default function AITutorPage() {
                         chapter={chapterCtx?.chapterNames?.[0]}
                         onRated={(rating) => rateMessage(message.id, rating)}
                       />
-                    ) : null}
+                          ) : actionRow ? (
+                            <div className="mt-2">{actionRow}</div>
+                          ) : null}
+                          {actionRow && voiceError ? (
+                            <div className="mt-1 text-xs text-destructive">{voiceError}</div>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     {message.role === "assistant" &&
                     message.continuePart &&
                     !isLoading &&
@@ -1893,64 +2114,33 @@ export default function AITutorPage() {
                 </div>
               ))}
               {resumeCard}
-              {activeConversation.messages.length > 0 &&
-                activeConversation.messages[activeConversation.messages.length - 1].role ===
-                  "assistant" &&
-                !isStreaming && (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2 ml-9 sm:ml-11">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 sm:h-8 text-xs"
-                        onClick={handleVoiceButtonClick}
-                        disabled={isVoiceLoading && !isVoicePlaying}
-                        title={
-                          isVoicePlaying
-                            ? "Stop audio"
-                            : isVoiceLoading
-                              ? "Loading audio…"
-                              : "Play last answer as audio"
-                        }
-                        data-testid="button-play-voice"
-                      >
-                        {isVoicePlaying ? (
-                          <Square className="h-3 w-3 fill-current" />
-                        ) : isVoiceLoading ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Volume2 className="h-3 w-3" />
-                        )}
-                      </Button>
-                      {quickActions.map((action, i) => (
-                        <Button
-                          key={i}
-                          variant="outline"
-                          size="sm"
-                          className="h-7 sm:h-8 text-xs"
-                          onClick={() => handleQuickAction(action.prompt)}
-                          disabled={isLoading}
-                          data-testid={`quick-action-${i}`}
-                        >
-                          <action.icon className="mr-1 h-3 w-3" />
-                          <span className="hidden xs:inline">{action.label}</span>
-                          <span className="xs:hidden">{action.label.split(" ")[0]}</span>
-                        </Button>
-                      ))}
-                    </div>
-                    {voiceError && (
-                      <div className="ml-9 sm:ml-11 mt-1 text-xs text-destructive">
-                        {voiceError}
-                      </div>
-                    )}
-                  </>
-                )}
             </div>
             <div ref={messagesEndRef} className="h-px shrink-0" aria-hidden />
           </div>
         )}
 
-        <div className="shrink-0 border-t bg-background px-3 py-3 sm:px-3">
+        <div className="shrink-0 border-t bg-background px-3 py-3 sm:px-3 relative z-20">
+          {/* Lesson actions above the composer so sticky header / input never intercept taps. */}
+          {lessonCardData && !lessonCardData.sideQuestion ? (
+            <div
+              className="mx-auto mb-2 flex w-full max-w-5xl flex-wrap gap-1.5"
+              data-testid="lesson-composer-actions"
+            >
+              {LESSON_ACTIONS.filter((a) => a.phases.includes(lessonCardData.phase)).map((a) => (
+                <Button
+                  key={a.label}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isLoading}
+                  className="h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-xs"
+                  onClick={() => void sendMessage(a.say)}
+                >
+                  {a.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           <form
             onSubmit={(e) => {
               e.preventDefault();

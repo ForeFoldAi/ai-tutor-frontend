@@ -148,6 +148,8 @@ export interface TutorChatExtrasApi {
   checked?: boolean;
   /** The student's thumbs up / down on this answer. */
   rating?: "up" | "down";
+  /** Topic lesson progress shown under this answer (lib/topic-lesson.ts LessonCard). */
+  lesson_card?: unknown;
 }
 
 /** Thumbs up / down on one tutor answer; thumbs-down answers are reviewed and added to the test set. */

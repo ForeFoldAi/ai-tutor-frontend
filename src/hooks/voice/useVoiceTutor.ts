@@ -5,6 +5,7 @@ import { stripGreetSearchParam } from "@/lib/tutor-greeting";
 import { connectVoiceEvents, type VoiceSock } from "@/services/voice/voiceEvents.service";
 import { applyTranscriptEvent } from "@/lib/voice-transcript";
 import type {
+  LessonCard,
   TranscriptLine,
   VoiceConversationTurn,
   VoiceScope,
@@ -57,6 +58,8 @@ export function useVoiceTutor(opts: {
   agentMode?: string;
   conversationHistory?: VoiceConversationTurn[];
   greet?: boolean;
+  /** Normal reply / Topic lesson toggle; sent at session start and whenever it changes. */
+  replyMode?: "normal" | "lesson";
 }) {
   const [state, setState] = useState<VoiceState>("IDLE");
   const [error, setError] = useState("");
@@ -80,6 +83,7 @@ export function useVoiceTutor(opts: {
   }, []);
   const [hint, setHint] = useState("");
   const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
+  const [lessonCard, setLessonCard] = useState<LessonCard | null>(null);
   const [muted, setMuted] = useState(false);
   const [level, setLevel] = useState(0);
   const [sessionId, setSessionId] = useState("");
@@ -127,6 +131,8 @@ export function useVoiceTutor(opts: {
   const vad = useVoiceActivity(setLevel);
 
   agentModeRef.current = opts.agentMode;
+  const replyModeRef = useRef(opts.replyMode);
+  replyModeRef.current = opts.replyMode;
   historyRef.current = opts.conversationHistory;
   scopeRef.current = opts.scope;
 
@@ -424,6 +430,11 @@ export function useVoiceTutor(opts: {
         setHint("Hearing you…");
         return;
       }
+      if (type === "lesson_step") {
+        const card = (msg as { card?: LessonCard | null }).card;
+        setLessonCard(card && typeof card === "object" ? card : null);
+        return;
+      }
       if (type === "related_images" || type === "math_lesson" || type === "science_experiment") {
         setTranscript((t) => applyTranscriptEvent(t, msg));
         return;
@@ -601,6 +612,7 @@ export function useVoiceTutor(opts: {
           chapterNames: scope?.chapterNames || [],
         };
         if (agentModeRef.current) payload.agentMode = agentModeRef.current;
+        if (replyModeRef.current) payload.replyMode = replyModeRef.current;
         // Chapter voice continues the chapter's text chat too, not just Ask mode.
         const hist = historyRef.current;
         if (hist?.length) payload.conversationHistory = hist.slice(-10);
@@ -622,6 +634,7 @@ export function useVoiceTutor(opts: {
     setError("");
     setHint("");
     setTranscript([]);
+    setLessonCard(null);
     setAudioReady(false);
     endedRef.current = false;
     userEndedRef.current = false;
@@ -829,6 +842,12 @@ export function useVoiceTutor(opts: {
     if (level >= 0.02) setHint("Mic is picking you up — I reply once you stop.");
   }, [audioReady, level, muted, state]);
 
+  // The toggle changed mid-call (a no-op on the server when it already has this mode).
+  useEffect(() => {
+    if (!opts.replyMode || !sessionId) return;
+    sockRef.current?.send({ type: "reply_mode", sessionId, mode: opts.replyMode });
+  }, [opts.replyMode, sessionId]);
+
   const teardownRef = useRef(teardown);
   teardownRef.current = teardown;
 
@@ -844,6 +863,7 @@ export function useVoiceTutor(opts: {
     error,
     hint: shownHint,
     transcript,
+    lessonCard,
     muted,
     setMuted,
     level,

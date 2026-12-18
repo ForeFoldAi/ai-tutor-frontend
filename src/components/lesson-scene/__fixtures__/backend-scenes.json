@@ -1,0 +1,393 @@
+[
+ {
+  "template": "rect_area_grid",
+  "title": "Area by counting squares",
+  "band": "early",
+  "params": {
+   "length": 5,
+   "width": 6,
+   "unit": "cm"
+  },
+  "values": {
+   "length": 5,
+   "width": 6,
+   "area": 30
+  },
+  "steps": [
+   "This rectangle is {length} cm long and {width} cm wide.",
+   "Fill it with small boxes. Each one is 1 cm on every side.",
+   "One row has {length} boxes.",
+   "There are {width} rows.",
+   "Count them all: {area} boxes. So the area is {area} square cm."
+  ],
+  "sliders": [
+   {
+    "id": "length",
+    "label": "Length",
+    "min": 1,
+    "max": 12,
+    "step": 1,
+    "default": 5
+   },
+   {
+    "id": "width",
+    "label": "Width",
+    "min": 1,
+    "max": 10,
+    "step": 1,
+    "default": 6
+   }
+  ],
+  "checks": [
+   "area = length \u00d7 width",
+   "squares drawn = area"
+  ]
+ },
+ {
+  "template": "triangle_half_rect",
+  "title": "A triangle is half a rectangle",
+  "band": "middle",
+  "params": {
+   "base": 7,
+   "height": 5,
+   "apex": 2,
+   "unit": "cm"
+  },
+  "values": {
+   "base": 7,
+   "height": 5,
+   "apex": 2,
+   "rect": "35",
+   "area": "17.5"
+  },
+  "steps": [
+   "Draw a rectangle around the triangle. It is {base} cm by {height} cm.",
+   "The rectangle's area is {base} \u00d7 {height} = {rect} cm\u00b2.",
+   "Drop a straight line from the top corner down to the base. This is the height.",
+   "Each part of the rectangle is cut into two equal halves.",
+   "One half of each part is inside the triangle. So the triangle is half the rectangle.",
+   "Triangle area = \u00bd \u00d7 {base} \u00d7 {height} = {area} cm\u00b2."
+  ],
+  "sliders": [
+   {
+    "id": "base",
+    "label": "Base",
+    "min": 2,
+    "max": 12,
+    "step": 1,
+    "default": 7
+   },
+   {
+    "id": "height",
+    "label": "Height",
+    "min": 2,
+    "max": 10,
+    "step": 1,
+    "default": 5
+   },
+   {
+    "id": "apex",
+    "label": "Move top corner",
+    "min": 0,
+    "max": 12,
+    "step": 1,
+    "default": 2
+   }
+  ],
+  "checks": [
+   "triangle drawn = \u00bd \u00d7 base \u00d7 height",
+   "triangle = half of rectangle",
+   "each part split in half"
+  ]
+ },
+ {
+  "template": "parallelogram_to_rect",
+  "title": "Parallelogram becomes a rectangle",
+  "band": "middle",
+  "params": {
+   "base": 8,
+   "height": 4,
+   "slant": 2,
+   "unit": "cm"
+  },
+  "values": {
+   "base": 8,
+   "height": 4,
+   "slant": 2,
+   "area": 32
+  },
+  "steps": [
+   "Here is a parallelogram. Its base is {base} cm.",
+   "Its height is {height} cm. Height is the straight-up distance, not the slanted side.",
+   "Cut off the triangle on the left along the height line.",
+   "Slide that triangle to the right side. It fits exactly.",
+   "Now it is a rectangle: {base} cm by {height} cm.",
+   "Area = base \u00d7 height = {base} \u00d7 {height} = {area} cm\u00b2."
+  ],
+  "sliders": [
+   {
+    "id": "base",
+    "label": "Base",
+    "min": 3,
+    "max": 12,
+    "step": 1,
+    "default": 8
+   },
+   {
+    "id": "height",
+    "label": "Height",
+    "min": 2,
+    "max": 8,
+    "step": 1,
+    "default": 4
+   },
+   {
+    "id": "slant",
+    "label": "Slant",
+    "min": 1,
+    "max": 4,
+    "step": 1,
+    "default": 2
+   }
+  ],
+  "checks": [
+   "parallelogram = base \u00d7 height",
+   "moved triangle is the same size",
+   "rectangle = parallelogram"
+  ]
+ },
+ {
+  "template": "path_area",
+  "title": "Area of a path",
+  "band": "middle",
+  "params": {
+   "outer_length": 12,
+   "outer_width": 10,
+   "inner_length": 8,
+   "inner_width": 6,
+   "unit": "cm"
+  },
+  "values": {
+   "outer_length": 12,
+   "outer_width": 10,
+   "inner_length": 8,
+   "inner_width": 6,
+   "outer": 120,
+   "inner": 48,
+   "path": 72
+  },
+  "steps": [
+   "The whole thing, path and park, is {outer_length} cm by {outer_width} cm.",
+   "Big rectangle area = {outer_length} \u00d7 {outer_width} = {outer} cm\u00b2.",
+   "The park inside is {inner_length} cm by {inner_width} cm.",
+   "Park area = {inner_length} \u00d7 {inner_width} = {inner} cm\u00b2.",
+   "Take the park away. What is left is the path.",
+   "Path area = {outer} \u2212 {inner} = {path} cm\u00b2."
+  ],
+  "sliders": [],
+  "checks": [
+   "path = outer \u2212 inner",
+   "path strips add up to the same area",
+   "path area is positive"
+  ]
+ },
+ {
+  "template": "square_dissection",
+  "title": "Cut and move: area stays the same",
+  "band": "middle",
+  "params": {
+   "side": 6,
+   "angle": 22,
+   "unit": "cm"
+  },
+  "values": {
+   "side": 6,
+   "angle": 22,
+   "pieces": "36",
+   "big": "41.88",
+   "hole": "5.88"
+  },
+  "steps": [
+   "Here is a square with side {side} cm. Its area is {pieces} cm\u00b2.",
+   "Make two straight cuts through the middle. They meet at a square corner.",
+   "Now there are 4 pieces, all the same. Together they still cover {pieces} cm\u00b2.",
+   "Slide each piece outward. Do not turn it. Watch the gap in the middle.",
+   "The pieces make a bigger square of {big} cm\u00b2. It has a hole of {hole} cm\u00b2.",
+   "Pieces = {big} \u2212 {hole} = {pieces} cm\u00b2. Moving pieces never changes their area."
+  ],
+  "sliders": [
+   {
+    "id": "angle",
+    "label": "Cut angle",
+    "min": 8,
+    "max": 35,
+    "step": 1,
+    "default": 22
+   }
+  ],
+  "checks": [
+   "pieces = side \u00d7 side",
+   "big square \u2212 hole = pieces",
+   "shown hole is the true hole",
+   "shown numbers add up"
+  ]
+ },
+ {
+  "template": "square_dissection",
+  "title": "Cut and move: area stays the same",
+  "band": "upper",
+  "params": {
+   "side": 5,
+   "angle": 31,
+   "unit": "cm"
+  },
+  "values": {
+   "side": 5,
+   "angle": 31,
+   "pieces": "25",
+   "big": "34.03",
+   "hole": "9.03"
+  },
+  "steps": [
+   "Here is a square with side {side} cm. Its area is {pieces} cm\u00b2.",
+   "Make two straight cuts through the middle. They meet at a square corner.",
+   "Now there are 4 pieces, all the same. Together they still cover {pieces} cm\u00b2.",
+   "Slide each piece outward. Do not turn it. Watch the gap in the middle.",
+   "The pieces make a bigger square of {big} cm\u00b2. It has a hole of {hole} cm\u00b2.",
+   "Pieces = {big} \u2212 {hole} = {pieces} cm\u00b2. Moving pieces never changes their area."
+  ],
+  "sliders": [
+   {
+    "id": "angle",
+    "label": "Cut angle",
+    "min": 8,
+    "max": 35,
+    "step": 1,
+    "default": 31
+   }
+  ],
+  "checks": [
+   "pieces = side \u00d7 side",
+   "big square \u2212 hole = pieces",
+   "shown hole is the true hole",
+   "shown numbers add up"
+  ]
+ },
+ {
+  "template": "number_line_jumps",
+  "title": "Jumps on the number line",
+  "band": "early",
+  "params": {
+   "start": 2,
+   "jumps": [
+    3,
+    4,
+    5
+   ]
+  },
+  "values": {
+   "start": 2,
+   "end": 14,
+   "stops": [
+    2,
+    5,
+    9,
+    14
+   ]
+  },
+  "steps": [
+   "Start at {start} on the number line.",
+   "Jump 3 forward: 2 + 3 = 5.",
+   "Jump 4 forward: 5 + 4 = 9.",
+   "Jump 5 forward: 9 + 5 = 14.",
+   "You land on {end}. So 2 + 3 + 4 + 5 = {end}."
+  ],
+  "sliders": [],
+  "checks": [
+   "end = start + all jumps",
+   "each stop = previous stop + jump"
+  ]
+ },
+ {
+  "template": "same_perimeter",
+  "title": "Same perimeter, different area",
+  "band": "middle",
+  "params": {
+   "perimeter": 20,
+   "length": 6,
+   "unit": "cm"
+  },
+  "values": {
+   "perimeter": 20,
+   "length": 6,
+   "width": 4,
+   "area": 24,
+   "best": 25
+  },
+  "steps": [
+   "This string is {perimeter} cm long. Make a rectangle with it.",
+   "Length {length} cm and width {width} cm. Perimeter = {perimeter} cm.",
+   "Area = {length} \u00d7 {width} = {area} cm\u00b2.",
+   "Move the slider. The perimeter stays {perimeter} cm, but the area changes.",
+   "So the same boundary can hold different amounts of space inside."
+  ],
+  "sliders": [
+   {
+    "id": "length",
+    "label": "Length",
+    "min": 1,
+    "max": 9,
+    "step": 1,
+    "default": 6
+   }
+  ],
+  "checks": [
+   "every choice keeps the perimeter",
+   "areas are not all equal",
+   "width = half perimeter \u2212 length"
+  ]
+ },
+ {
+  "template": "fraction_bar",
+  "title": "Fractions as equal parts",
+  "band": "middle",
+  "params": {
+   "numerator": 3,
+   "denominator": 8
+  },
+  "values": {
+   "numerator": 3,
+   "denominator": 8,
+   "percent": "37.5"
+  },
+  "steps": [
+   "Here is one whole.",
+   "Cut it into {denominator} equal parts.",
+   "Each part is 1/{denominator} of the whole.",
+   "Colour {numerator} parts. That is {numerator}/{denominator}.",
+   "The bottom number counts equal parts. The top number counts the coloured ones."
+  ],
+  "sliders": [
+   {
+    "id": "denominator",
+    "label": "Equal parts",
+    "min": 1,
+    "max": 12,
+    "step": 1,
+    "default": 8
+   },
+   {
+    "id": "numerator",
+    "label": "Coloured parts",
+    "min": 0,
+    "max": 12,
+    "step": 1,
+    "default": 3
+   }
+  ],
+  "checks": [
+   "coloured \u2264 total parts",
+   "parts are equal"
+  ]
+ }
+]

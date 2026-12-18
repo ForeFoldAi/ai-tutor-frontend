@@ -1,0 +1,291 @@
+/**
+ * Run: npx tsx src/lib/text-lesson.test.ts
+ * Text-chat lesson turns with the network stubbed (topic plan, grading, completion).
+ */
+import assert from "node:assert/strict";
+
+type Call = { path: string; body: Record<string, unknown> };
+const calls: Call[] = [];
+let grade = "CORRECT";
+const step = (n: number) => ({
+  title: `Part ${n}`, pages: [5], explain: `Explanation ${n}.`, example: "", connect: "",
+  figures: n === 1 ? ["7.8"] : [], key_points: [`Note ${n}`], key_terms: [], misconception: "",
+  check: { type: "recall", question: `Question ${n}?`, answer: `Answer ${n}` }, reteach: `Simpler ${n}.`,
+});
+const plan = {
+  found: true, topic_index: 3, topic_title: "What Leads to Urbanisation?", total_topics: 7,
+  next_topic_title: "Cities as Cultural Hubs",
+  plan: {
+    hook: "", steps: [step(1), step(2)],
+    explain_back: { prompt: "Explain it back.", points: ["P1", "P2"] }, summary: ["S1"],
+    exam_questions: [{ marks: 1, question: "Define it.", answer_points: ["a"] }],
+  },
+  figures: { "7.8": { url: "/img/7.8.png", figure_number: "7.8" } },
+};
+const post = (async (path: string, raw: unknown) => {
+  const body = raw as Record<string, unknown>;
+  calls.push({ path, body });
+  let out: unknown = {};
+  if (path === "/auth/topic-lesson") {
+    out = /topic 4|next topic/i.test(String(body.topic_ref)) || body.topic_index === 3 ||
+      (body.match_content && /urbanis/i.test(String(body.topic_ref)))
+      ? (body.resolve_only ? { found: true, topic_index: 3, topic_title: plan.topic_title, total_topics: 7, next_topic_title: "" } : plan)
+      : body.topic_index === 4 ? { found: false } : { found: false };
+  } else if (path === "/auth/topic-lesson/grade") out = body.points ? { covered: [0] } : { grade };
+  else if (path === "/auth/topic-lesson/complete") out = { ok: true };
+  return out;
+}) as import("./text-lesson").PostJson;
+
+const { textLessonTurn } = await import("./text-lesson");
+const scope = { board: "CBSE", classLevel: "CLASS_8", subject: "Social", chapterIds: ["790"], chapterNames: ["Ch 7"] };
+
+// Not a lesson message, no lesson running.
+assert.equal(await textLessonTurn("what is urbanisation?", null, scope, { post }), null);
+
+let r = await textLessonTurn("Let's start topic 4", null, scope, { post });
+assert.equal(r?.kind, "reply");
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /^### Sure! Let's learn topic 4, What Leads to Urbanisation\./);
+assert.match(r.text, /### Step 1 of 2: Part 1/);
+assert.match(r.text, /\*\*Your turn:\*\* Question 1\?/);
+assert.deepEqual(r.images.map((i) => i.figure_number), ["7.8"]);
+assert.equal(r.card?.step, 1);
+let lesson = r.lesson;
+
+// A side question goes to normal chat, then back to the lesson.
+const side = await textLessonTurn("What does megacity mean?", lesson, scope, { post });
+assert.equal(side?.kind, "resume");
+if (side?.kind !== "resume") throw new Error();
+assert.equal(side.text, "Now, back to our lesson question: Question 1?");
+assert.match(side.lessonContext, /What Leads to Urbanisation/);
+assert.equal(side.card.sideQuestion, true);
+
+// list steps stays in the lesson (does not resume to RAG).
+const listed = await textLessonTurn("list all the 10 parts", lesson, scope, { post });
+assert.equal(listed?.kind, "reply");
+if (listed?.kind !== "reply") throw new Error();
+assert.match(listed.text, /Teaching steps/);
+
+// Wrong once -> re-teach; then right -> step 2.
+grade = "INCORRECT";
+r = await textLessonTurn("something wrong", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /Not quite\. Let me explain it another way\.\n\nSimpler 1\./);
+lesson = r.lesson;
+grade = "CORRECT";
+r = await textLessonTurn("Answer 1", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /### Step 2 of 2/);
+lesson = r.lesson;
+
+r = await textLessonTurn("Answer 2", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /\*\*Explain it back:\*\* Explain it back\./);
+lesson = r.lesson;
+r = await textLessonTurn("P1 only", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /1 of the 2 main ideas\. You also need: \n- P2/);
+assert.match(r.text, /Question 1 \(1 mark\):\*\* Define it\./);
+lesson = r.lesson;
+r = await textLessonTurn("a", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /Full marks!/);
+assert.match(r.text, /### Topic summary\n- S1/);
+assert.equal(r.lesson?.phase, "done");
+await new Promise((res) => setTimeout(res, 10));
+assert.ok(calls.some((c) => c.path === "/auth/topic-lesson/complete" && c.body.topic_index === 3), "topic marked complete");
+
+// After the topic: "answers of the questions" repeats the test with its answers.
+const doneLesson = r.lesson;
+const recap = await textLessonTurn("Can you tell me the answers of 3 questions?", doneLesson, scope, { post });
+if (recap?.kind !== "reply") throw new Error("test answers after the topic");
+assert.match(recap.text, /^Sure, here are the test questions with the answers to write\./);
+assert.match(recap.text, /\*\*Question 1 \(1 mark\):\*\*/);
+assert.match(recap.text, /\*\*Answer:\*\*\n- /);
+const first = await textLessonTurn("I mean first question", doneLesson, scope, { post });
+if (first?.kind !== "reply") throw new Error();
+assert.match(first.text, /^Sure, here is question 1 with its answer\./);
+assert.equal(await textLessonTurn("what is a megacity?", doneLesson, scope, { post }), null);
+
+// "4" after the topic list starts topic 4.
+const picked = await textLessonTurn("4", null, scope, {
+  post,
+  lastTutorText: "1. Natural resources\n2. Uses\n3. Renewable\n4. Urbanisation\n\nWhich topic would you like to learn first?",
+});
+if (picked?.kind !== "reply") throw new Error("bare number after the topic list");
+assert.ok(calls.some((c) => c.path === "/auth/topic-lesson" && c.body.topic_ref === "start topic 4"), "asked for topic 4");
+assert.match(picked.text, /Let's learn topic 4/);
+assert.equal(await textLessonTurn("3", null, scope, { post, lastTutorText: "What is 1 + 2?" }), null);
+
+// Pause and resume the same topic where it stopped.
+const mid = (await textLessonTurn("start topic 4", null, scope, { post })) as { lesson: never };
+const paused = await textLessonTurn("stop the lesson", mid.lesson, scope, { post });
+if (paused?.kind !== "reply") throw new Error();
+assert.equal(paused.card, null);
+assert.equal(paused.lesson?.paused, true);
+const resumed = await textLessonTurn("continue topic 4", paused.lesson, scope, { post });
+if (resumed?.kind !== "reply") throw new Error();
+assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
+
+// ask_first: first utterance is question-only (no notes / full explain dump).
+{
+  const { startLesson, stepSpeech, afterAskFirst, checkQuestion } = await import("./topic-lesson");
+  const askPlan = {
+    found: true,
+    topic_index: 0,
+    topic_title: "Urbanisation",
+    total_topics: 1,
+    next_topic_title: "",
+    plan: {
+      hook: "",
+      steps: [
+        {
+          ...step(1),
+          title: "What is Urbanisation?",
+          move: "ask_first" as const,
+          explain: "Urbanisation means people move from villages to cities.",
+          key_points: ["People move to cities."],
+          check: { type: "recall" as const, question: "What is the main definition of urbanisation?", answer: "Moving to cities" },
+        },
+      ],
+      explain_back: { prompt: "Explain.", points: ["P1"] },
+      summary: ["S1"],
+      exam_questions: [],
+      hard_terms: [
+        { term: "Urbanisation", meaning: "Moving to cities", first_step: 0 },
+        { term: "NCR", meaning: "Area around Delhi", first_step: 2 },
+      ],
+    },
+    figures: {},
+  };
+  const s0 = startLesson(askPlan, "text");
+  assert.ok(s0);
+  assert.equal(s0!.askFirstPending, true);
+  const first = stepSpeech(s0!);
+  assert.match(first, /Before I explain/);
+  assert.doesNotMatch(first, /Write in your notes/);
+  assert.doesNotMatch(first, /Urbanisation means people move/);
+  assert.doesNotMatch(first, /\*\*Your turn:\*\*/); // ask beat is question-only, no stacked turn label
+  const taught = afterAskFirst(s0!, "Good thinking.");
+  assert.equal(taught.state?.askFirstPending, false);
+  assert.match(taught.say, /Urbanisation means people move/);
+  assert.match(taught.say, /Write in your notes/);
+  assert.doesNotMatch(taught.say, /Everyday link/);
+
+  const drawQ = checkQuestion({
+    ...step(1),
+    title: "Building a Rhombus",
+    move: "visual",
+    check: { type: "do", question: "Draw a rhombus with one angle of 60 degrees.", answer: "All sides equal" },
+  });
+  assert.match(drawQ, /tap Rhombus/i);
+  assert.doesNotMatch(drawQ, /\bDraw\b/);
+
+  // visual/lab moves must not use the full Everyday link / notes / terms template.
+  const visualPlan = {
+    ...askPlan,
+    plan: {
+      ...askPlan.plan,
+      hook: "",
+      steps: [
+        {
+          ...step(1),
+          title: "Building a Rhombus",
+          move: "visual" as const,
+          explain: "A rhombus has four equal sides.",
+          connect: "It looks like a diamond on a playing card.",
+          key_points: ["All four sides are equal.", "Not always a square.", "Use the visual."],
+          key_terms: [{ term: "rhombus", meaning: "Four equal sides" }],
+          misconception: "Don't think a rhombus must have right angles.",
+          interactive: { kind: "math_lesson" as const, query: "rhombus equal sides" },
+          check: { type: "do" as const, question: "Draw a rhombus.", answer: "All sides equal" },
+        },
+      ],
+    },
+  };
+  const vs = startLesson(visualPlan, "text");
+  assert.ok(vs);
+  const visualSay = stepSpeech(vs!);
+  assert.match(visualSay, /A rhombus has four equal sides/);
+  assert.match(visualSay, /It looks like a diamond/); // woven connect, no label
+  assert.doesNotMatch(visualSay, /Everyday link/);
+  assert.doesNotMatch(visualSay, /We'll use the interactive visual/);
+  assert.doesNotMatch(visualSay, /Write in your notes/);
+  assert.match(visualSay, /Hold onto this/);
+  assert.doesNotMatch(visualSay, /Key terms|Words to know/); // terms off for visual
+  assert.doesNotMatch(visualSay, /\*\*Your turn:\*\*/); // do-style: bare question
+  assert.match(visualSay, /tap Rhombus/i);
+}
+
+{
+  const { startLesson, stepSpeech } = await import("./topic-lesson");
+  // Class 8 Area, step 2: the picture uses the example's 7 cm and 4 cm, but figure_read hid the example.
+  const pictured = (example: string, params: Record<string, unknown>) => ({
+    found: true, topic_index: 0, topic_title: "Area", total_topics: 1, next_topic_title: "",
+    plan: { hook: "", summary: [], exam_questions: [], explain_back: { prompt: "", points: [] }, steps: [{
+      title: "Triangles from Rectangles", pages: [2], move: "figure_read" as const,
+      explain: "A diagonal cuts a rectangle into two equal triangles. Use 1/2 times base times height.",
+      example, connect: "", figures: [], key_points: [], key_terms: [], misconception: "", reteach: "",
+      check: { type: "recall" as const, question: "What is the formula?", answer: "1/2 × base × height" },
+      scene: { template: "triangle_half_rect", steps: ["Draw it."], params },
+    }] },
+  });
+  const ex = "Triangle with base 7 cm and height 4 cm has area 1/2 × 7 × 4 = 14 cm².";
+  const say = stepSpeech(startLesson(pictured(ex, { base: 7, height: 4, apex: 0 }), "text")!);
+  assert.match(say, /From your textbook: Triangle with base 7 cm/);
+  // a picture whose numbers are already in the explanation does not pull in the example
+  const quiet = stepSpeech(startLesson(pictured(ex, { base: 2, height: 2 }), "text")!);
+  assert.doesNotMatch(quiet, /From your textbook/);
+}
+
+// Normal reply / Topic lesson toggle.
+{
+  const { resumeAfterToggle, WHICH_TOPIC_PROMPT } = await import("./text-lesson");
+  // Normal reply: even a topic request is answered normally.
+  assert.equal(await textLessonTurn("Let's start topic 4", null, scope, { post, mode: "normal" }), null);
+  // Topic lesson: an ordinary question opens the topic that teaches it.
+  calls.length = 0;
+  const opened = await textLessonTurn("what is urbanisation?", null, scope, { post, mode: "lesson" });
+  if (opened?.kind !== "reply") throw new Error("lesson mode should open a lesson");
+  assert.match(opened.text, /Let's learn topic 4, What Leads to Urbanisation/);
+  assert.equal(calls[0].body.match_content, true);
+  // No topic matches: ask which topic, and "2" then picks topic 2.
+  const unsure = await textLessonTurn("tell me a joke", null, scope, { post, mode: "lesson" });
+  if (unsure?.kind !== "reply") throw new Error();
+  assert.equal(unsure.text, WHICH_TOPIC_PROMPT);
+  assert.equal(unsure.lesson, null);
+  const { topicPick } = await import("./topic-lesson");
+  assert.equal(topicPick("2", WHICH_TOPIC_PROMPT), "start topic 2");
+  // A lesson paused by the toggle: Normal reply leaves it alone, switching back resumes it.
+  const paused = { ...opened.lesson!, paused: true };
+  assert.equal(await textLessonTurn("Answer 1", paused, scope, { post, mode: "normal" }), null);
+  const back = await textLessonTurn("Continue topic 4", paused, scope, { post, mode: "lesson" });
+  if (back?.kind !== "reply") throw new Error();
+  assert.match(back.text, /^Let's continue topic 4\./);
+  assert.equal(back.lesson?.paused, false);
+  assert.equal(back.lesson?.step, paused.step);
+  assert.match(resumeAfterToggle(paused).text, /^Let's continue topic 4\./);
+}
+
+// Topic found but its plan cannot be built (AI out of quota): say so, don't fall back to chat.
+{
+  const { lessonUnavailable } = await import("./text-lesson");
+  const noPlan = (async (path: string, raw: unknown) => {
+    const body = raw as Record<string, unknown>;
+    if (path === "/auth/topic-lesson" && body.resolve_only)
+      return { found: true, topic_index: 0, topic_title: "1.1 Square Numbers", total_topics: 3, next_topic_title: "" };
+    return null; // the full plan request fails
+  }) as import("./text-lesson").PostJson;
+  const failed = await textLessonTurn("1.1 square numbers", null, scope, { post: noPlan, mode: "lesson" });
+  if (failed?.kind !== "reply") throw new Error("a failed lesson build should still reply");
+  assert.equal(failed.text, lessonUnavailable(0, "1.1 Square Numbers"));
+  assert.match(failed.text, /couldn't prepare the step-by-step lesson for topic 1, \*\*1\.1 Square Numbers\*\*/);
+  assert.equal(failed.lesson, null);
+  assert.equal(failed.card, null);
+  // An explicit "start topic 1" behaves the same way.
+  const again = await textLessonTurn("start topic 1", null, scope, { post: noPlan, mode: "lesson" });
+  if (again?.kind !== "reply") throw new Error();
+  assert.equal(again.text, failed.text);
+}
+
+console.log("text-lesson: all checks passed");

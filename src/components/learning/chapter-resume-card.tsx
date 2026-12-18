@@ -72,7 +72,8 @@ export function ChapterResumeCard({ chapterId, onSend, onOpenTopics, onDismiss, 
         <span className="text-xs tabular-nums text-muted-foreground">{data.progress_pct}%</span>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        {data.topics_covered} of {data.topics_total} topics finished · {data.topics_left} left
+        {data.topics_covered} of {data.topics_total} topics mastered · {data.topics_left} left
+        <span className="text-muted-foreground/80"> · chapter {data.progress_pct}%</span>
       </p>
       {data.current ? (
         <p className="mt-2 flex items-start gap-1 text-xs">
@@ -132,17 +133,32 @@ export function ChapterResumeCard({ chapterId, onSend, onOpenTopics, onDismiss, 
 }
 
 /** One line under the chapter title: the topic / part the student is on now. */
-export function CurrentTopicLine({ chapterId, className }: { chapterId: number; className?: string }) {
+export function CurrentTopicLine({
+  chapterId,
+  className,
+  /** When a topic lesson is live, prefer this over the resume API pointer. */
+  activeTopicTitle,
+}: {
+  chapterId: number;
+  className?: string;
+  activeTopicTitle?: string | null;
+}) {
   const { data } = useQuery({
     queryKey: chapterTopicsKey(chapterId),
     queryFn: () => getChapterTopics(chapterId),
     staleTime: 15_000,
   });
-  if (!data?.current) return null;
+  const live = (activeTopicTitle || "").trim();
+  const label = live
+    ? cleanDisplayText(live)
+    : data?.current
+      ? cleanDisplayText(topicPointerLabel(data.current))
+      : "";
+  if (!label) return null;
   return (
     <p className={cn("flex min-w-0 items-center gap-1 text-xs text-muted-foreground", className)}>
       <MapPin className="h-3 w-3 shrink-0 text-primary" />
-      <span className="truncate">Now: {cleanDisplayText(topicPointerLabel(data.current))}</span>
+      <span className="truncate">Now: {label}</span>
     </p>
   );
 }

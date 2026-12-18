@@ -39,24 +39,28 @@ function pythagorasSteps(spec: VisualizationSpec, values: Record<string, number>
  */
 function numberLineSteps(spec: VisualizationSpec, values: Record<string, number>): PlayStep[] {
   const ids = new Set((spec.sliders ?? []).map((s) => s.id));
-  if (!ids.has("start") || !ids.has("jump")) return [];
-  const start = Math.round(values.start ?? 0);
-  const jump = Math.round(values.jump ?? 0);
+  // number-line: start/jump · integer-line: pos/move
+  const startKey = ids.has("start") ? "start" : ids.has("pos") ? "pos" : "";
+  const jumpKey = ids.has("jump") ? "jump" : ids.has("move") ? "move" : "";
+  if (!startKey || !jumpKey) return [];
+  const start = Math.round(values[startKey] ?? 0);
+  const jump = Math.round(values[jumpKey] ?? 0);
   if (!jump) return [];
   const dir = (j: number) => (j >= 0 ? "right (adding)" : "left (subtracting)");
-  const land = (v: Record<string, number>) => Math.round(v.start ?? start) + Math.round(v.jump ?? jump);
+  const land = (v: Record<string, number>) =>
+    Math.round(v[startKey] ?? start) + Math.round(v[jumpKey] ?? jump);
   return [
     {
-      values: { start, jump: 0 },
+      values: { [startKey]: start, [jumpKey]: 0 },
       say: `Start at the blue dot on ${start}.`,
-      sayLive: (v) => `Start at the blue dot on ${Math.round(v.start ?? start)}.`,
+      sayLive: (v) => `Start at the blue dot on ${Math.round(v[startKey] ?? start)}.`,
       holdMs: 1800,
     },
     {
-      values: { start, jump },
+      values: { [startKey]: start, [jumpKey]: jump },
       say: `Jump ${Math.abs(jump)} steps ${dir(jump)} and land on ${start + jump}.`,
       sayLive: (v) => {
-        const j = Math.round(v.jump ?? jump);
+        const j = Math.round(v[jumpKey] ?? jump);
         return `Jump ${Math.abs(j)} steps ${dir(j)} and land on ${land(v)}.`;
       },
       holdMs: 3200,
@@ -67,6 +71,7 @@ function numberLineSteps(spec: VisualizationSpec, values: Record<string, number>
 const SCRIPTS: Record<string, (spec: VisualizationSpec, v: Record<string, number>) => PlayStep[]> = {
   pythagoras: pythagorasSteps,
   "number-line": numberLineSteps,
+  "integer-line": numberLineSteps,
 };
 
 export function mathSteps(spec: VisualizationSpec, values: Record<string, number>): PlayStep[] {

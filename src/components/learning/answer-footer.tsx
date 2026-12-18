@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { BadgeCheck, ThumbsDown, ThumbsUp } from "lucide-react";
 import { sendAnswerFeedback } from "@/api/learning";
 
@@ -14,6 +14,8 @@ type Props = {
   chapter?: string;
   /** Saves the rating with the message so a reopened chat keeps it. */
   onRated?: (rating: "up" | "down") => void;
+  /** Buttons shown on the left of the same row (read aloud, explain, …). */
+  leading?: ReactNode;
 };
 
 /** "Checked ✓" badge and thumbs up / down under a tutor answer (Phase 6, items 27–28). */
@@ -27,6 +29,7 @@ export function AnswerFooter({
   classLevel,
   chapter,
   onRated,
+  leading,
 }: Props) {
   const [given, setGiven] = useState<"up" | "down" | undefined>(rating);
 
@@ -52,7 +55,8 @@ export function AnswerFooter({
     "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
-    <div className="mt-2 flex items-center gap-2" data-testid="answer-footer">
+    <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="answer-footer">
+      {leading}
       {checked ? (
         <span
           className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"

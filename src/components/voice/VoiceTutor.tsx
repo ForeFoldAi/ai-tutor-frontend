@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { spokenMathForDisplay } from "@/lib/spoken-math-display";
+import { spokenListForDisplay } from "@/lib/spoken-list-display";
 import { Bot, Mic, MicOff, PhoneOff, Send, Square, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,9 +18,10 @@ import {
   ensureUploadedImageIds,
   useTutorImageAttach,
 } from "@/components/image-attach-control";
-import type { TranscriptLine, VoiceState } from "@/types/voice";
+import type { LessonCard as LessonCardData, TranscriptLine, VoiceState } from "@/types/voice";
 import { AiWaveform } from "./ai-waveform";
 import { VoiceButton } from "./VoiceButton";
+import { LessonGlossary, LessonProgress } from "@/components/learning/lesson-progress";
 
 const START_LABEL: Record<VoiceState, string> = {
   IDLE: "Start Talking",
@@ -64,12 +66,14 @@ function MessageBubble({
   accessToken,
   activeLabKey,
   onOpenLab,
+  glossaryTerms,
 }: {
   line: TranscriptLine;
   timeSec: number;
   accessToken?: string | null;
   activeLabKey?: string | null;
   onOpenLab?: (lab: TutorLabPayload) => void;
+  glossaryTerms?: { term: string; meaning: string }[];
 }) {
   const isUser = line.role === "user";
   const images = line.images ?? [];
@@ -119,7 +123,7 @@ function MessageBubble({
             {isUser ? (
               line.text
             ) : line.text ? (
-              <TutorMessageProse text={spokenMathForDisplay(line.text)} className="break-words tutor-message-content" />
+              <TutorMessageProse text={spokenListForDisplay(spokenMathForDisplay(line.text))} className="break-words tutor-message-content" />
             ) : null}
             {images.length > 0 ? (
               <TextbookImageGallery
@@ -128,6 +132,7 @@ function MessageBubble({
                 className={line.text ? undefined : "mt-0 pt-0 border-t-0"}
               />
             ) : null}
+            {!isUser && glossaryTerms?.length ? <LessonGlossary terms={glossaryTerms} /> : null}
             {!isUser && lab && onOpenLab ? (
               <TutorLabChatCue
                 lab={lab}
@@ -183,7 +188,10 @@ export function VoiceTutor({
   onEnd,
   onSendText,
   micless = false,
+  lessonCard = null,
 }: {
+  /** Topic lesson in progress (voice lesson_step event); null outside lesson mode. */
+  lessonCard?: LessonCardData | null;
   /** Session is running without a microphone (typing only). */
   micless?: boolean;
   subject: string;
@@ -257,6 +265,14 @@ export function VoiceTutor({
       }
       return { line, timeSec };
     });
+  }, [transcript]);
+
+  const lastTutorTurnId = useMemo(() => {
+    for (let i = transcript.length - 1; i >= 0; i--) {
+      const l = transcript[i];
+      if (l.role === "assistant" && l.text.trim()) return l.turnId;
+    }
+    return null;
   }, [transcript]);
 
   useEffect(() => {
@@ -390,14 +406,38 @@ export function VoiceTutor({
             // "AI Voice" bubbles that are just a caption + page number mid-thread.
             .filter(({ line }) => !(line.role === "assistant" && !line.text.trim()))
             .map(({ line, timeSec }) => (
-              <MessageBubble
-                key={`${line.turnId}-${line.role}`}
-                line={line}
-                timeSec={timeSec}
-                accessToken={accessToken}
-                activeLabKey={activeLab?.key ?? null}
-                onOpenLab={setActiveLab}
-              />
+              <Fragment key={`${line.turnId}-${line.role}`}>
+                <MessageBubble
+                  line={line}
+                  timeSec={timeSec}
+                  accessToken={accessToken}
+                  activeLabKey={activeLab?.key ?? null}
+                  onOpenLab={setActiveLab}
+                  glossaryTerms={
+                    live &&
+                    lessonCard &&
+                    line.role === "assistant" &&
+                    line.turnId === lastTutorTurnId &&
+                    lessonCard.phase === "check" &&
+                    !lessonCard.sideQuestion &&
+                    lessonCard.hardTerms?.length
+                      ? lessonCard.hardTerms
+                      : undefined
+                  }
+                />
+                {/* Lesson progress + quick replies inside the chat, under the latest tutor
+                    message (same as text chat) — not a separate pinned card. */}
+                {live && lessonCard && line.role === "assistant" && line.turnId === lastTutorTurnId ? (
+                  <div className="pl-[42px] pr-1">
+                    <LessonProgress
+                      card={lessonCard}
+                      showActions={!!onSendText}
+                      disabled={state === "THINKING" || state === "PROCESSING"}
+                      onSay={(text) => onSendText?.(text)}
+                    />
+                  </div>
+                ) : null}
+              </Fragment>
             ))}
 
           {showThinking ? <ThinkingBubble /> : null}

@@ -84,12 +84,17 @@ export function ChapterTopicsPopover({ chapterId, onPickTopic, open, onOpenChang
           className="h-8 gap-1.5"
           aria-label={
             data
-              ? `Chapter topics: ${data.topics_covered} of ${data.topics_total} done, ${data.topics_left} left`
+              ? `Topics mastered: ${data.topics_covered} of ${data.topics_total}, ${data.topics_left} left`
               : "Chapter topics"
+          }
+          title={
+            data
+              ? `Topics mastered ${data.topics_covered}/${data.topics_total} (chapter progress ${data.progress_pct}%)`
+              : undefined
           }
         >
           <ListChecks className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Topics</span>
+          <span className="hidden sm:inline">Mastered</span>
           <span className="tabular-nums">{label}</span>
         </Button>
       </PopoverTrigger>
@@ -99,8 +104,11 @@ export function ChapterTopicsPopover({ chapterId, onPickTopic, open, onOpenChang
             <div className="border-b p-3">
               <p className="text-sm font-semibold">
                 {data.topics_left === 0
-                  ? "All topics covered"
-                  : `${data.topics_left} topic${data.topics_left === 1 ? "" : "s"} left to reach 100%`}
+                  ? "All topics mastered"
+                  : `${data.topics_covered} of ${data.topics_total} topics mastered · ${data.topics_left} left`}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Chapter progress {data.progress_pct}% (separate from topics mastered)
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <Progress value={data.progress_pct} className="h-1.5 flex-1" />
