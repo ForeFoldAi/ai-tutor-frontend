@@ -288,4 +288,20 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.equal(again.text, failed.text);
 }
 
+// "list the topics" in lesson mode: the chat lists the topics, no lesson is opened.
+{
+  const { isTopicsListRequest } = await import("./text-lesson");
+  for (const m of ["list the topics", "List all topics", "what topics are in this chapter?", "topics?",
+    "show me the topics", "which topics are left", "how many topics", "table of contents"])
+    assert.equal(isTopicsListRequest(m), true, m);
+  for (const m of ["what is urbanisation?", "1.1 square numbers", "start topic 2", "explain square numbers"])
+    assert.equal(isTopicsListRequest(m), false, m);
+  calls.length = 0;
+  assert.equal(await textLessonTurn("list the topics", null, scope, { post, mode: "lesson" }), null);
+  assert.equal(calls.length, 0);
+  // "start topic 4" still opens the lesson.
+  const start = await textLessonTurn("start topic 4", null, scope, { post, mode: "lesson" });
+  assert.equal(start?.kind, "reply");
+}
+
 console.log("text-lesson: all checks passed");

@@ -55,6 +55,8 @@ const API_DETAIL_MAP: Record<string, string> = {
   "Something went wrong on our side. Please close and reopen the voice session, or try again later.":
     MSG.server,
   "Please say or type a question first.": "Please say or type a question first.",
+  "This chapter isn't part of your subjects. Pick a chapter from My Learning.":
+    "This chapter isn't part of your subjects. Pick a chapter from My Learning.",
   "This picture couldn't be loaded.": MSG.figureLoad,
   "Please upload a PDF file (textbook or notes).": MSG.uploadPdfOnly,
   "Please select your class.": "Please select your class.",
@@ -242,4 +244,16 @@ export function studentFriendlyError(
 /** @deprecated Use studentFriendlyError — kept for settings forms. */
 export function parseStudentApiError(error: unknown, fallback: string): string {
   return studentFriendlyError(error, fallback);
+}
+
+/**
+ * A known, already student-friendly message carried by an error (e.g. the 403 "This chapter
+ * isn't part of your subjects"); null for anything else, which keeps the generic text.
+ */
+export function knownStudentMessage(error: unknown): string | null {
+  const msg = error instanceof Error ? error.message.trim() : typeof error === "string" ? error.trim() : "";
+  if (!msg) return null;
+  const mapped = API_DETAIL_MAP[msg];
+  if (mapped) return mapped;
+  return Object.values(API_DETAIL_MAP).includes(msg) ? msg : null;
 }
