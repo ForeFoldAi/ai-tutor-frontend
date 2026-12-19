@@ -35,7 +35,7 @@ import {
 import { useAuthStore } from "@/lib/auth-store";
 import { getHttpApiBase, getVoiceHttpBase } from "@/lib/api-base";
 import { authFetch } from "@/api";
-import { MSG, studentFriendlyApiError, studentFriendlyError } from "@/lib/student-messages";
+import { knownStudentMessage, MSG, studentFriendlyApiError, studentFriendlyError } from "@/lib/student-messages";
 import {
   AssistantMessageContent,
   type RelatedTextbookImage,
@@ -1331,7 +1331,7 @@ export default function AITutorPage() {
         messages[messages.length - 1] = {
           ...last,
           // Stop keeps the partial answer; only a real failure replaces it.
-          content: stopped ? last.content.trim() || STOPPED_TEXT : MSG.tutorError,
+          content: stopped ? last.content.trim() || STOPPED_TEXT : knownStudentMessage(error) ?? MSG.tutorError,
           isError: stopped ? !last.content.trim() : true,
         };
         return { ...prev, messages };

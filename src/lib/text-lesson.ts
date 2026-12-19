@@ -168,6 +168,30 @@ function resumeFrom(lesson: TextLesson): TextLessonResult {
 /** The student's Normal reply / Topic lesson toggle. Unset = guess from the wording. */
 export type TutorReplyMode = "normal" | "lesson";
 
+/**
+ * "list the topics" / "what topics are in this chapter" / "which topics are left": the chat
+ * answers these with the chapter's topic list. Mirrors _TOPICS_LIST_RE / _TOPICS_LEFT_RE in the
+ * backend (topic_progress.py); lesson mode must not read them as a question about one topic.
+ */
+const TOPICS_LIST_RE = new RegExp(
+  [
+    String.raw`\b(?:list|name|give|show|tell|display|mention|enumerate|write)\s+(?:out\s+|down\s+)?(?:me\s+)?(?:out\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|this\s+chapter'?s?\s+|chapter\s+)?(?:main\s+|important\s+|key\s+)?(?:topics?|sub-?\s?topics?)\b`,
+    String.raw`\bwhat\s+topics?\s+(?:are\s+)?(?:present|covered|there|included|in|left|remaining)\b`,
+    String.raw`\btopics?\s+(?:in|of|from|covered\s+in)\s+(?:(?:this|the|current)\s+)?chapter\b`,
+    String.raw`\b(?:topics?|sub-?topics?)\s+list\b|\blist\s+of\s+(?:all\s+)?(?:the\s+)?(?:topics?|sub-?topics?)\b`,
+    String.raw`^\s*(?:all\s+)?(?:the\s+)?(?:topics?|sub-?topics?)\s*\??\s*$`,
+    String.raw`\bwhich\s+topics?\s+(?:are\s+)?(?:there|in|covered|left|remaining)\b`,
+    String.raw`\btable\s+of\s+contents\b|\bchapter\s+contents?\b`,
+    String.raw`\bwhat\s+(?:is|are)\s+(?:the\s+)?(?:main\s+)?topics?\b`,
+    String.raw`\btopics?\s+(?:are\s+)?(?:left|remaining)\b|\bremaining\s+topics?\b|\bhow\s+many\s+topics?\b`,
+  ].join("|"),
+  "i",
+);
+
+export function isTopicsListRequest(message: string): boolean {
+  return TOPICS_LIST_RE.test((message || "").trim());
+}
+
 /** Asked when lesson mode cannot tell which topic a message is about; "3" then picks topic 3. */
 export const WHICH_TOPIC_PROMPT =
   "I couldn't match that to a topic in this chapter. Which topic should we start with? Say a topic number (like **topic 1**) or its name.";
@@ -249,6 +273,8 @@ export async function textLessonTurn(
     const which = testRecallRequest(message);
     if (which !== null) return reply(testAnswers(lesson, which));
   }
+  // "list the topics" with no lesson running: the chat lists the chapter's topics.
+  if (!active && isTopicsListRequest(message)) return null;
   // Lesson mode with no lesson running: the question opens the topic that teaches it.
   if (opts.mode === "lesson" && !active) {
     const resolved = await fetchLesson(
