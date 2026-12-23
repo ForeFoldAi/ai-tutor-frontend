@@ -1,3 +1,4 @@
+import type { LessonPlace } from "@/lib/topic-lesson";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshAccessToken } from "@/api";
 import { MSG } from "@/lib/student-messages";
@@ -5,7 +6,7 @@ import { stripGreetSearchParam } from "@/lib/tutor-greeting";
 import { connectVoiceEvents, type VoiceSock } from "@/services/voice/voiceEvents.service";
 import { applyTranscriptEvent } from "@/lib/voice-transcript";
 import type {
-  LessonCard,
+  LessonCard, LessonBuild,
   TranscriptLine,
   VoiceConversationTurn,
   VoiceScope,
@@ -14,6 +15,7 @@ import type {
 import { requestMicrophone, stopStream } from "./useMicrophone";
 import { useAudioPlayback } from "./useAudioPlayback";
 import { canAutoBargeIn } from "@/lib/voice-barge-eligibility";
+import { BargeGate } from "@/lib/voice-barge-gate";
 import { packPcm, useVoiceActivity } from "./useVoiceActivity";
 
 function floatToInt16(input: Float32Array): Int16Array {
@@ -35,10 +37,6 @@ function friendlyError(code: string): string {
 }
 
 const bargeInEnabled = import.meta.env.VITE_VOICE_BARGE_IN !== "false";
-/** Voiced speech needed to cut the tutor off — a cough, tap or echo blip is shorter. */
-const BARGE_MIN_VOICED_MS = 260;
-/** Barge-in needs the mic this much louder than the tutor's own leak into it. */
-const BARGE_ECHO_RATIO = 1.6;
 /**
  * Loudness-only barge-in while Silero is still loading or failed to load: no speech
  * classifier, so demand a clearly louder mic than the tutor leak, held for 2 frames (~0.5 s).
@@ -46,8 +44,13 @@ const BARGE_ECHO_RATIO = 1.6;
 const FALLBACK_ECHO_RATIO = 2.2;
 const FALLBACK_MIN_RMS = 0.03;
 const FALLBACK_LOUD_FRAMES = 2;
-/** ~1.3 s of 256 ms frames: covers the confirmation delay so the first words reach STT. */
-const HELD_FRAMES = 5;
+/**
+ * ~2 s of 256 ms frames: covers the confirmation delay so the first words reach STT.
+ * 5 frames (1.3 s) lost the first word of a question asked over the tutor ("What is…").
+ */
+const HELD_FRAMES = 8;
+/** After a barge-in, the longest we ignore audio of the cut-off reply that was still in flight. */
+const STALE_AUDIO_DROP_MS = 1500;
 /** Room/AEC tail after the last tutor sample leaves the speaker. */
 const ECHO_TAIL_MS = 400;
 
@@ -60,7 +63,11 @@ export function useVoiceTutor(opts: {
   greet?: boolean;
   /** Normal reply / Topic lesson toggle; sent at session start and whenever it changes. */
   replyMode?: "normal" | "lesson";
+  /** Where the student stopped in this chapter's lesson (lib/lesson-place.ts). */
+  lessonPlace?: { read: () => LessonPlace | null; save: (card: LessonCard | null) => void };
 }) {
+  const lessonPlaceRef = useRef(opts.lessonPlace);
+  lessonPlaceRef.current = opts.lessonPlace;
   const [state, setState] = useState<VoiceState>("IDLE");
   const [error, setError] = useState("");
   /** Voice can't work on this connection — the page offers text chat instead (Phase 6, item 31). */
@@ -84,6 +91,7 @@ export function useVoiceTutor(opts: {
   const [hint, setHint] = useState("");
   const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
   const [lessonCard, setLessonCard] = useState<LessonCard | null>(null);
+  const [lessonBuild, setLessonBuild] = useState<LessonBuild | null>(null);
   const [muted, setMuted] = useState(false);
   const [level, setLevel] = useState(0);
   const [sessionId, setSessionId] = useState("");
@@ -107,7 +115,7 @@ export function useVoiceTutor(opts: {
   const captureStalledRef = useRef(false);
   const reconnectCaptureRef = useRef<() => void>(() => undefined);
   const sampleRateRef = useRef(16000);
-  const heldPcmRef = useRef<ArrayBuffer[]>([]);
+  const heldPcmRef = useRef<{ pkt: ArrayBuffer; rms: number }[]>([]);
   const mutedRef = useRef(false);
   const stateRef = useRef<VoiceState>("IDLE");
   const sessionIdRef = useRef("");
@@ -121,7 +129,9 @@ export function useVoiceTutor(opts: {
   const tokenRef = useRef(opts.token);
   const listenMuteUntilRef = useRef(0);
   const drainTimerRef = useRef(0);
-  const echoFloorRef = useRef(0);
+  const bargeGateRef = useRef(new BargeGate());
+  /** Loudest mic frame since the speech check last answered: it can cover several frames at once. */
+  const uncheckedRmsRef = useRef(0);
   const loudFramesRef = useRef(0);
   const agentModeRef = useRef(opts.agentMode);
   const historyRef = useRef(opts.conversationHistory);
@@ -149,8 +159,15 @@ export function useVoiceTutor(opts: {
   }, []);
 
   const lastAudioAtRef = useRef(0);
+  /**
+   * Set by barge-in: audio of the cancelled reply still in flight is dropped until the server
+   * starts the next turn. Playing it re-muted the mic, so a "Stop." said over the tutor never
+   * reached the server (live voice test 2026-12-21).
+   */
+  const dropAudioUntilRef = useRef(0);
   const playPcm = useCallback(
     (buf: ArrayBuffer) => {
+      if (Date.now() < dropAudioUntilRef.current) return;
       void playback.play(buf).then((played) => {
         if (!played) return;
         lastAudioAtRef.current = Date.now();
@@ -277,11 +294,14 @@ export function useVoiceTutor(opts: {
         const bargeIn = () => {
           clearDrain();
           playback.stop();
+          dropAudioUntilRef.current = Date.now() + STALE_AUDIO_DROP_MS;
           sockRef.current?.send({ type: "interrupt", sessionId: sessionIdRef.current });
-          for (const held of heldPcmRef.current) sockRef.current?.sendBinary(held);
+          const held = heldPcmRef.current;
+          const from = bargeGateRef.current.firstStudentFrame(held.map((h) => h.rms));
+          for (const h of held.slice(from)) sockRef.current?.sendBinary(h.pkt);
           heldPcmRef.current = [];
           listenMuteUntilRef.current = 0;
-          echoFloorRef.current = 0;
+          bargeGateRef.current.reset();
           loudFramesRef.current = 0;
           setState("INTERRUPTED");
           stateRef.current = "INTERRUPTED";
@@ -314,7 +334,7 @@ export function useVoiceTutor(opts: {
             if (heldPcmRef.current.length) heldPcmRef.current = [];
           } else {
             // The words that triggered a barge-in, including the confirmation delay.
-            heldPcmRef.current.push(pkt);
+            heldPcmRef.current.push({ pkt, rms });
             if (heldPcmRef.current.length > HELD_FRAMES) heldPcmRef.current.shift();
           }
           // Allow barge-in for the whole SPEAKING turn, including inter-chunk TTS
@@ -330,38 +350,29 @@ export function useVoiceTutor(opts: {
           // While Silero is still on an older frame, loudness is what can cut in.
           // Waiting on the queue is how interrupt stops working on a long call.
           if ((!vadReady || vad.busy()) && canBarge) {
-            const floor = echoFloorRef.current;
+            const gate = bargeGateRef.current;
+            const floor = gate.floor;
+            // No leak measured yet (headphones, a clean mic): the absolute bar alone decides.
+            // Requiring floor > 0 meant this path could never fire without speaker echo.
             const loud = tutorPlaying
-              ? floor > 0 && rms > Math.max(FALLBACK_MIN_RMS, floor * FALLBACK_ECHO_RATIO)
+              ? rms > Math.max(FALLBACK_MIN_RMS, floor * FALLBACK_ECHO_RATIO)
               : rms > FALLBACK_MIN_RMS;
             if (!loud) {
               loudFramesRef.current = 0;
               if (tutorPlaying) {
-                echoFloorRef.current = floor ? floor * 0.8 + rms * 0.2 : rms;
+                gate.floor = floor ? floor * 0.8 + rms * 0.2 : rms;
               }
             } else if (++loudFramesRef.current >= FALLBACK_LOUD_FRAMES) {
               bargeIn();
             }
           }
+          uncheckedRmsRef.current = Math.max(uncheckedRmsRef.current, rms);
           void vad.push(i16).then((events) => {
-            if (!events || !vadReady || !canBarge) return;
-            const voiced = vad.voicedMs();
-            if (!voiced) {
-              // Tutor leak level with nobody talking — the bar a real barge-in has to clear.
-              if (tutorPlaying) {
-                echoFloorRef.current = echoFloorRef.current
-                  ? echoFloorRef.current * 0.8 + rms * 0.2
-                  : rms;
-              }
-              return;
-            }
-            if (voiced < BARGE_MIN_VOICED_MS) return;
-            // Echo floor only applies while the tutor is audible; in a TTS gap
-            // there is no speaker leak to subtract.
-            if (tutorPlaying && echoFloorRef.current && rms < echoFloorRef.current * BARGE_ECHO_RATIO) {
-              return;
-            }
-            bargeIn();
+            if (!events) return; // superseded: a later frame's answer covers this one
+            const loudest = uncheckedRmsRef.current;
+            uncheckedRmsRef.current = 0;
+            if (!vadReady || !canBarge) return;
+            if (bargeGateRef.current.step({ voicedMs: vad.voicedMs(), rms: loudest, tutorPlaying })) bargeIn();
           });
         };
         src.connect(proc);
@@ -430,9 +441,15 @@ export function useVoiceTutor(opts: {
         setHint("Hearing you…");
         return;
       }
+      if (type === "lesson_progress") {
+        const build = (msg as { build?: LessonBuild | null }).build;
+        setLessonBuild(build && typeof build === "object" ? { ...build, readyTopics: build.readyTopics ?? [] } : null);
+        return;
+      }
       if (type === "lesson_step") {
         const card = (msg as { card?: LessonCard | null }).card;
         setLessonCard(card && typeof card === "object" ? card : null);
+        if (card && typeof card === "object") lessonPlaceRef.current?.save(card);
         return;
       }
       if (type === "related_images" || type === "math_lesson" || type === "science_experiment") {
@@ -481,6 +498,10 @@ export function useVoiceTutor(opts: {
         setTranscript((t) => applyTranscriptEvent(t, msg));
         return;
       }
+      if (type === "ai_started_processing" || type === "ai_started_speaking") {
+        // The next turn has begun: its audio is not the cancelled reply's.
+        dropAudioUntilRef.current = 0;
+      }
       if (type === "ai_started_processing") {
         setState("THINKING");
         stateRef.current = "THINKING";
@@ -489,7 +510,7 @@ export function useVoiceTutor(opts: {
       if (type === "ai_started_speaking") {
         clearDrain();
         playback.stop();
-        echoFloorRef.current = 0;
+        bargeGateRef.current.reset();
         loudFramesRef.current = 0;
         setState("SPEAKING");
         stateRef.current = "SPEAKING";
@@ -613,6 +634,8 @@ export function useVoiceTutor(opts: {
         };
         if (agentModeRef.current) payload.agentMode = agentModeRef.current;
         if (replyModeRef.current) payload.replyMode = replyModeRef.current;
+        const place = lessonPlaceRef.current?.read();
+        if (place) payload.lessonPlace = place;
         // Chapter voice continues the chapter's text chat too, not just Ask mode.
         const hist = historyRef.current;
         if (hist?.length) payload.conversationHistory = hist.slice(-10);
@@ -635,6 +658,7 @@ export function useVoiceTutor(opts: {
     setHint("");
     setTranscript([]);
     setLessonCard(null);
+    setLessonBuild(null);
     setAudioReady(false);
     endedRef.current = false;
     userEndedRef.current = false;
@@ -780,6 +804,7 @@ export function useVoiceTutor(opts: {
   const interrupt = useCallback(() => {
     clearDrain();
     void playback.stop();
+    dropAudioUntilRef.current = Date.now() + STALE_AUDIO_DROP_MS;
     listenMuteUntilRef.current = 0;
     sockRef.current?.send({ type: "interrupt", sessionId });
     toListening();
@@ -816,6 +841,7 @@ export function useVoiceTutor(opts: {
     if (st === "THINKING" || st === "SPEAKING" || st === "PROCESSING") {
       clearDrain();
       void playback.stop();
+      dropAudioUntilRef.current = Date.now() + STALE_AUDIO_DROP_MS;
       listenMuteUntilRef.current = 0;
       sockRef.current?.send({ type: "interrupt", sessionId: sessionIdRef.current });
     }
@@ -864,6 +890,7 @@ export function useVoiceTutor(opts: {
     hint: shownHint,
     transcript,
     lessonCard,
+    lessonBuild,
     muted,
     setMuted,
     level,

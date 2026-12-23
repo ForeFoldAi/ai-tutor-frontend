@@ -76,13 +76,26 @@ import { LEARNING_OVERVIEW_KEY } from "@/hooks/use-learning-overview";
 import { STUDENT_DASHBOARD_KEY } from "@/hooks/use-student-dashboard";
 import { ChapterTopicsPopover, topicPickPrompt } from "@/components/learning/chapter-topics-popover";
 import { LESSON_ACTIONS, LessonProgress } from "@/components/learning/lesson-progress";
-import { textLessonTurn, type TextLesson, type TutorReplyMode } from "@/lib/text-lesson";
+import { LessonPreparing } from "@/components/learning/lesson-preparing";
+import {
+  postJson,
+  scopeBody,
+  textLessonTurn,
+  type LessonScope,
+  type TextLesson,
+  type TutorReplyMode,
+} from "@/lib/text-lesson";
+import { useLessonPlace } from "@/lib/lesson-place";
+import { startLessonBuild, type LessonBuildHandle } from "@/lib/lesson-build";
+import type { LessonBuild } from "@/types/voice";
 import { ReplyModeToggle } from "@/components/learning/reply-mode-toggle";
 import {
   lessonCard as lessonCardFor,
   sceneMathLesson,
   type LessonCard as LessonCardData,
   type LessonInteractive,
+  dropClosingQuestion,
+  type TopicLessonPayload,
 } from "@/lib/topic-lesson";
 import { ChapterResumeCard, CurrentTopicLine } from "@/components/learning/chapter-resume-card";
 import { AnswerFooter } from "@/components/learning/answer-footer";
@@ -577,7 +590,16 @@ export default function AITutorPage() {
   const textLessonsRef = useRef<Record<string, TextLesson>>({});
   const [lessonCardData, setLessonCardData] = useState<LessonCardData | null>(null);
   /** Normal reply / Topic lesson toggle; each visit starts on Normal reply. */
-  const [replyMode, setReplyMode] = useState<TutorReplyMode>("normal");
+  const [replyMode, setReplyMode] = useState<TutorReplyMode>("lesson"); // Learning is the default; Revision is one tap away.
+  /** Picked lesson being built in the background; its card sits at the end of that conversation. */
+  const lessonBuildRef = useRef<{ conversationId: string; handle: LessonBuildHandle } | null>(null);
+  const [lessonBuild, setLessonBuild] = useState<LessonBuild | null>(null);
+  const stopLessonBuild = useCallback(() => {
+    lessonBuildRef.current?.handle.stop();
+    lessonBuildRef.current = null;
+    setLessonBuild(null);
+  }, []);
+  useEffect(() => stopLessonBuild, [stopLessonBuild]);
   const saveFailedRef = useRef(false);
   const previewUrlsRef = useRef<string[]>([]);
   const startGreetingHandledRef = useRef(false);
@@ -596,6 +618,7 @@ export default function AITutorPage() {
   const primaryChapterId = chapterCtx?.chapterIds[0]
     ? Number(chapterCtx.chapterIds[0])
     : null;
+  const lessonPlace = useLessonPlace(primaryChapterId);
   // A new chapter shows its resume card again.
   useEffect(() => {
     setResumeHidden(false);
@@ -634,7 +657,9 @@ export default function AITutorPage() {
   useEffect(() => {
     const l = activeConversationId ? textLessonsRef.current[activeConversationId] : undefined;
     setLessonCardData(l && !l.paused ? lessonCardFor(l) : null);
-  }, [activeConversationId, lessonKey]);
+    // The build belongs to the conversation it was asked in.
+    if (lessonBuildRef.current && lessonBuildRef.current.conversationId !== activeConversationId) stopLessonBuild();
+  }, [activeConversationId, lessonKey, stopLessonBuild]);
 
   const saveTurnState = useCallback(() => {
     if (!turnStateKey) return;
@@ -1019,9 +1044,14 @@ export default function AITutorPage() {
     }
   };
 
-  const sendMessage = async (content: string, opts?: { overviewPart?: number; replyMode?: TutorReplyMode }) => {
+  const sendMessage = async (
+    content: string,
+    // lessonReady: the tutor starts a prepared lesson by itself; no student message is shown.
+    opts?: { overviewPart?: number; replyMode?: TutorReplyMode; lessonReady?: TopicLessonPayload },
+  ) => {
     const trimmed = content.trim();
-    const hasImage = Boolean(tutorImage.attached);
+    const auto = !!opts?.lessonReady;
+    const hasImage = !auto && Boolean(tutorImage.attached);
     if ((!trimmed && !hasImage) || isLoading || tutorImage.uploading) return;
     setResumeHidden(true);
 
@@ -1038,13 +1068,13 @@ export default function AITutorPage() {
 
     let imageIds: string[] = [];
     try {
-      imageIds = await ensureUploadedImageIds(tutorImage.attached, tutorImage.setUploading);
+      if (!auto) imageIds = await ensureUploadedImageIds(tutorImage.attached, tutorImage.setUploading);
     } catch (e) {
       tutorImage.setAttachError(studentFriendlyError(e, "Could not upload the image. Please try again."));
       return;
     }
 
-    const preview = tutorImage.attached?.file
+    const preview = !auto && tutorImage.attached?.file
       ? URL.createObjectURL(tutorImage.attached.file)
       : undefined;
     if (preview) previewUrlsRef.current.push(preview);
@@ -1058,17 +1088,19 @@ export default function AITutorPage() {
 
     const updatedConversation = {
       ...conversation,
-      messages: [...conversation.messages, userMessage],
+      messages: auto ? conversation.messages : [...conversation.messages, userMessage],
     };
 
     setActiveConversation(updatedConversation);
     setConversations((prev) =>
       prev.map((c) => (c.id === conversation!.id ? updatedConversation : c))
     );
-    setInput("");
-    tutorImage.clear();
-    if (inputRef.current) {
-      inputRef.current.style.height = "auto";
+    if (!auto) {
+      setInput("");
+      tutorImage.clear();
+      if (inputRef.current) {
+        inputRef.current.style.height = "auto";
+      }
     }
     setIsLoading(true);
     setIsStreaming(true);
@@ -1130,6 +1162,11 @@ export default function AITutorPage() {
               lastTutorText:
                 [...conversation.messages].reverse().find((m) => m.role === "assistant" && !m.isError)?.content || "",
               mode: opts?.replyMode ?? replyMode,
+              lessonReady: opts?.lessonReady,
+              place: lessonPlace.read(),
+              waiting: lessonBuildRef.current?.handle,
+              startBuild: (topicIndex, topicTitle) =>
+                beginLessonBuild(conversation!.id, chapterCtx, topicIndex, topicTitle),
             }).catch(() => null)
           : null;
       if (lessonTurn?.kind === "reply") {
@@ -1137,6 +1174,10 @@ export default function AITutorPage() {
         else delete textLessonsRef.current[conversation.id];
         saveLessons();
         setLessonCardData(lessonTurn.card);
+        lessonPlace.save(lessonTurn.card);
+      } else if (lessonTurn?.lesson) {
+        textLessonsRef.current[conversation.id] = lessonTurn.lesson;
+        saveLessons();
       }
 
       // Progress + quick replies shown under this answer: the lesson step it teaches, or (after a
@@ -1161,7 +1202,7 @@ export default function AITutorPage() {
         relatedImages = lessonTurn.images;
         if (lessonTurn.scene) {
           // Checked step picture from the lesson plan: shown at once, no lookup.
-          mathLesson = sceneMathLesson(lessonTurn.scene, chapterCtx?.classLevel || "") as unknown as MathLesson;
+          mathLesson = sceneMathLesson(lessonTurn.scene, chapterCtx?.classLevel || "", lessonTurn.card?.title || "") as unknown as MathLesson;
         } else if (lessonTurn.interactive && chapterCtx) {
           const panel = await resolveLessonInteractive(lessonTurn.interactive, chapterCtx, streamController.signal);
           if (panel?.mathLesson) mathLesson = panel.mathLesson;
@@ -1255,7 +1296,7 @@ export default function AITutorPage() {
           patchAssistant(fullContent);
         } else if (lessonTurn?.kind === "resume" && lessonTurn.text) {
           // Side question answered: back to the lesson question.
-          fullContent = `${fullContent}\n\n**${lessonTurn.text}**`;
+          fullContent = `${dropClosingQuestion(fullContent)}\n\n**${lessonTurn.text}**`;
           patchAssistant(fullContent, relatedImages, mathLesson, scienceExperiment);
         }
         // No second "images only" request here: the stream's final related_images
@@ -1343,6 +1384,47 @@ export default function AITutorPage() {
     }
   };
 
+  // Latest render's values, for the background build that outlives the message which started it.
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+  const quietRef = useRef(true);
+  quietRef.current = !isLoading && !input.trim() && !tutorImage.attached && !tutorImage.uploading;
+
+  function beginLessonBuild(conversationId: string, scope: LessonScope, topicIndex: number, topicTitle: string) {
+    lessonBuildRef.current?.handle.stop();
+    const lessonAtPick = textLessonsRef.current[conversationId];
+    const handle = startLessonBuild({
+      post: postJson,
+      scope: scopeBody(scope),
+      topicIndex,
+      topicTitle,
+      onChange: (card) => {
+        // stop() of a replaced build must not clear the new build's card.
+        if (lessonBuildRef.current && lessonBuildRef.current.handle !== handle) return;
+        if (!card || card.status === "failed") lessonBuildRef.current = null;
+        setLessonBuild(card);
+      },
+      onReady: (ready) => {
+        lessonBuildRef.current = null;
+        setLessonBuild(null);
+        void sendMessageRef.current(`Start topic ${topicIndex + 1}`, { lessonReady: ready, replyMode: "lesson" });
+      },
+      isQuiet: () => quietRef.current,
+      isElsewhere: () => {
+        const l = textLessonsRef.current[conversationId];
+        return !!l && l !== lessonAtPick && !l.paused && l.phase !== "done";
+      },
+    });
+    lessonBuildRef.current = { conversationId, handle };
+    return handle;
+  }
+
+  // The card appears under the last message: bring it into view.
+  const lessonBuildStatus = lessonBuild?.status;
+  useEffect(() => {
+    if (lessonBuildStatus) requestAnimationFrame(() => scrollToBottom("smooth"));
+  }, [lessonBuildStatus]);
+
   /**
    * Normal reply pauses the running lesson (its progress is kept); switching back to
    * Topic lesson continues it where the student stopped.
@@ -1350,6 +1432,7 @@ export default function AITutorPage() {
   const changeReplyMode = (mode: TutorReplyMode) => {
     if (mode === replyMode) return;
     setReplyMode(mode);
+    if (mode === "normal") stopLessonBuild();
     const id = activeConversation?.id;
     const lesson = id ? textLessonsRef.current[id] : undefined;
     if (!id || !lesson || lesson.phase === "done") return;
@@ -1988,7 +2071,7 @@ export default function AITutorPage() {
                       // Read aloud / Explain / Give / Summarize on the latest answer, on the
                       // same row as the thumbs (buttons left, thumbs right).
                       const actionRow =
-                        message.role === "assistant" && !isStreaming && isLatest ? (
+                        message.role === "assistant" && !isStreaming && isLatest && !lessonBuild ? (
                     <div className="flex flex-wrap items-center justify-start gap-2" data-testid="answer-actions">
                       <Button
                         variant="outline"
@@ -2113,6 +2196,15 @@ export default function AITutorPage() {
                   )}
                 </div>
               ))}
+              {lessonBuild && activeConversation ? (
+                <div className="pl-9 sm:pl-11">
+                  <LessonPreparing
+                    build={lessonBuild}
+                    disabled={isLoading}
+                    onSay={(text) => void sendMessage(text)}
+                  />
+                </div>
+              ) : null}
               {resumeCard}
             </div>
             <div ref={messagesEndRef} className="h-px shrink-0" aria-hidden />

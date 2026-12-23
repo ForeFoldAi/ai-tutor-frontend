@@ -129,7 +129,7 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
 
 // ask_first: first utterance is question-only (no notes / full explain dump).
 {
-  const { startLesson, stepSpeech, afterAskFirst, checkQuestion } = await import("./topic-lesson");
+  const { startLesson, stepSpeech, afterAskFirst, afterAskFirstCorrect, checkQuestion } = await import("./topic-lesson");
   const askPlan = {
     found: true,
     topic_index: 0,
@@ -171,6 +171,13 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.match(taught.say, /Urbanisation means people move/);
   assert.match(taught.say, /Write in your notes/);
   assert.doesNotMatch(taught.say, /Everyday link/);
+  // A right think-first answer is credited and the lesson moves on — no identical re-ask.
+  const credited = afterAskFirstCorrect(s0!);
+  assert.equal(credited.state?.correct, 1);
+  assert.equal(credited.state?.asked, 1);
+  assert.equal(credited.state?.phase, "explain_back"); // one-step plan: moved past the check
+  assert.doesNotMatch(credited.say, /What is the main definition of urbanisation/);
+  assert.match(credited.say, /that's right/);
 
   const drawQ = checkQuestion({
     ...step(1),
@@ -304,4 +311,80 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.equal(start?.kind, "reply");
 }
 
+// A question or remark during the practice test is answered, not marked wrong (screenshot 2026-12-21).
+{
+  const { startLesson } = await import("./topic-lesson");
+  const exam = { ...startLesson(plan as never, "text")!, phase: "exam" as const, exam: 0, attempts: 0 };
+  const grader = (out: unknown) => (async () => out) as unknown as import("./text-lesson").PostJson;
+  const ask = (msg: string, out: unknown) => textLessonTurn(msg, exam, scope, { post: grader(out) });
+  const none = { covered: [], not_answer: false };
+  assert.equal((await ask("But before that, can we say Rakesh every time in the answer?", none))?.kind, "resume");
+  assert.equal((await ask("I said Rakesh only. You said Rakesh every time. Can we refer to Rakesh as he?", none))?.kind, "resume");
+  assert.equal((await ask("Yeah, I'm saying Rakesh only.", { covered: [], not_answer: true }))?.kind, "resume");
+  const wrong = await ask("something wrong", none);
+  assert.equal(wrong?.kind === "reply" && /^Not quite/.test(wrong.text), true);
+}
+
+// "Yes" to a "what" question is asked again, never graded.
+{
+  const { startLesson } = await import("./topic-lesson");
+  const start = startLesson(plan as never, "text")!;
+  const noPost = (async () => { throw new Error("graded"); }) as unknown as import("./text-lesson").PostJson;
+  for (const st of [{ ...start, phase: "check" as const, askFirstPending: false }, { ...start, phase: "exam" as const, exam: 0 }]) {
+    st.plan = { ...st.plan, exam_questions: [{ marks: 1, question: "What is it?", answer_points: ["a"] }] };
+    st.plan.steps = [{ ...st.plan.steps[0], check: { ...st.plan.steps[0].check, question: "What is it?" } }, st.plan.steps[1]];
+    const out = await textLessonTurn("Yes", st, scope, { post: noPost });
+    assert.equal(out?.kind === "reply" && /What is it\?$/.test(out.text) && out.lesson === st, true);
+  }
+}
+
+// ...but "Yes" to a yes/no test question is a real answer.
+{
+  const { startLesson } = await import("./topic-lesson");
+  const st = { ...startLesson(plan as never, "text")!, phase: "exam" as const, exam: 0 };
+  st.plan = { ...st.plan, exam_questions: [{ marks: 1, question: "Is 64 a square number?", answer_points: ["Yes"] }] };
+  const out = await textLessonTurn("Yes", st, scope, { post });
+  assert.equal(out?.kind === "reply" && /^Full marks/.test(out.text), true);
+}
+
 console.log("text-lesson: all checks passed");
+
+// "Yes" to "Is 6x + 4 always even? Why?": only "Why?" is asked next, and both halves are graded together.
+{
+  const { startLesson } = await import("./topic-lesson");
+  const q = "Is 6x + 4 always even? Why?";
+  const st = { title: "S", pages: [], explain: "E.", example: "", connect: "", figures: [], key_points: [], key_terms: [], misconception: "", reteach: "R.", check: { type: "apply", question: q, answer: "Yes, because it has a factor of 2." } };
+  const plan = { hook: "", steps: [st, st], explain_back: { prompt: "P", points: ["a"] }, summary: [], exam_questions: [] };
+  const begin = startLesson({ found: true, topic_index: 0, topic_title: "T", total_topics: 1, next_topic_title: "", figures: {}, plan } as never, "text") as TextLesson;
+  const sent: string[] = [];
+  const post = (async (_p: string, b: { answer: string }) => (sent.push(b.answer), { grade: "CORRECT" })) as never;
+  const sc = { board: "", classLevel: "", subject: "", chapterIds: [], chapterNames: [] };
+  const one = await textLessonTurn("Yes", begin, sc, { post });
+  assert.ok(one?.kind === "reply");
+  assert.equal(one.text, "That's right. **Why?**");
+  assert.deepEqual(sent, []);
+  const two = await textLessonTurn("it can be divided by 2", one.lesson, sc, { post });
+  assert.ok(two?.kind === "reply");
+  assert.deepEqual(sent, ["Yes. it can be divided by 2"]);
+  assert.equal(two.lesson?.step, 1);
+  const no = await textLessonTurn("No", begin, sc, { post });
+  assert.ok(no?.kind === "reply" && /^Not quite/.test(no.text));
+}
+
+// Back after ending a voice call at step 7: a typed answer is checked, and the lesson stays at step 7.
+{
+  const st = (n: number) => ({ title: `S${n}`, pages: [], explain: "E.", example: "", connect: "", figures: [], key_points: [], key_terms: [], misconception: "", reteach: "R.", check: { type: "recall", question: `Question ${n}?`, answer: "A" } });
+  const full = { found: true, topic_index: 0, topic_title: "T", total_topics: 1, next_topic_title: "", figures: {}, plan: { hook: "H?", steps: Array.from({ length: 10 }, (_, i) => st(i + 1)), explain_back: { prompt: "P", points: ["a"] }, summary: [], exam_questions: [] } };
+  const post = (async (_p: string, b: { resolve_only?: boolean }) => (b.resolve_only ? { ...full, plan: undefined } : full)) as never;
+  const sc = { board: "", classLevel: "", subject: "", chapterIds: ["1"], chapterNames: [] };
+  const place = { topicIndex: 0, topicTitle: "T", step: 6 };
+  const ans = await textLessonTurn("in want to give ans for expersion 1,2,3,4\n\n1+2-3-4", null, sc, { post, mode: "lesson", place });
+  assert.ok(ans?.kind === "resume");
+  assert.match(ans.text, /Question 7\?/);
+  assert.equal(ans.lesson?.step, 6);
+  const go = await textLessonTurn("continue", null, sc, { post, mode: "lesson", place });
+  assert.ok(go?.kind === "reply" && /Welcome back! You had reached step 7 of 10/.test(go.text));
+  const anew = await textLessonTurn("start topic 1 from the beginning", go.lesson, sc, { post, mode: "lesson", place });
+  assert.ok(anew?.kind === "reply" && /I'll teach it in 10 teaching steps/.test(anew.text));
+  assert.equal(await textLessonTurn("1+2-3-4", null, sc, { post, mode: "lesson" }), null);
+}

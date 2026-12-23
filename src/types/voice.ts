@@ -65,6 +65,17 @@ export type VoiceConversationTurn = {
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
+/** A picked lesson that is not ready yet (voice server lesson_progress event). */
+export type LessonBuild = {
+  topicIndex: number;
+  topicTitle: string;
+  status: "building" | "waiting" | "failed" | "ready";
+  percent: number;
+  stage: string;
+  retryInSec?: number;
+  readyTopics: { topicIndex: number; topicTitle: string }[];
+};
+
 /** Topic lesson mode (voice server lesson_step event): where the student is and what to note down. */
 export type LessonCard = {
   topicIndex: number;

@@ -31,4 +31,19 @@ assert.equal(spokenListForDisplay(odd), odd);
 const md = "Topics:\n- Topic 1: A\n- Topic 2: B\n- Topic 3: C";
 assert.equal(spokenListForDisplay(md), md);
 
+// Lesson roadmap (live voice test 2026-12-21): numbered steps on their own lines, the hook below.
+const roadmap =
+  "I'll teach it in 4 teaching steps. Here are the teaching steps: 1. The Locker Puzzle. " +
+  "2. What is a Square Number?. 3. Zeros in Squares. 4. Finding the Next Square. First, think about this: Which lockers stay open?";
+assert.equal(
+  spokenListForDisplay(roadmap),
+  [
+    "I'll teach it in 4 teaching steps. Here are the teaching steps:",
+    "1. The Locker Puzzle\n2. What is a Square Number?\n3. Zeros in Squares\n4. Finding the Next Square",
+    "First, think about this: Which lockers stay open?",
+  ].join("\n\n"),
+);
+const numbersInProse = "The answer is 2. 3 is wrong. Try again: 1. 2. 3.";
+assert.equal(spokenListForDisplay(numbersInProse), numbersInProse);
+
 console.log("spoken-list-display: ok");

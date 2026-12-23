@@ -18,6 +18,9 @@ export function unpackPcm(buf: ArrayBuffer): { samples: Int16Array; sampleRate: 
   return { samples, sampleRate, end };
 }
 
+/** Backlog cap for the VAD queue: ~1 s at 16 kHz. Older audio is dropped past this. */
+const MAX_PENDING_SAMPLES = 16000;
+
 export function useVoiceActivity(onLevel?: (rms: number) => void) {
   const vadRef = useRef<SileroVad | null>(null);
   const pendingRef = useRef<Int16Array | null>(null);
@@ -39,7 +42,18 @@ export function useVoiceActivity(onLevel?: (rms: number) => void) {
       // One inference at a time. A backlog here is why barge-in dies on a long
       // call: the speech check runs minutes after the student actually spoke.
       // null means this frame was superseded by a newer one.
-      pendingRef.current = samples;
+      // Frames that arrive while a check runs are queued (up to ~1 s), not replaced: dropping
+      // them skipped most of a one-word "Stop." and barge-in never fired.
+      const prev = pendingRef.current;
+      if (prev && prev.length) {
+        const keep = Math.min(prev.length, MAX_PENDING_SAMPLES - samples.length);
+        const joined = new Int16Array(Math.max(0, keep) + samples.length);
+        if (keep > 0) joined.set(prev.subarray(prev.length - keep));
+        joined.set(samples, Math.max(0, keep));
+        pendingRef.current = joined;
+      } else {
+        pendingRef.current = samples;
+      }
       if (busyRef.current) return Promise.resolve(null);
       busyRef.current = true;
       const epoch = epochRef.current;

@@ -58,7 +58,7 @@ function useLiveScene(scene: LessonScene, params: LessonScene["params"], onRejec
         });
         const data = res.ok ? ((await res.json()) as { scene: LessonScene | null }) : { scene: null };
         if (cancelled) return;
-        if (data.scene && data.scene.steps.length === scene.steps.length) {
+        if (data.scene && data.scene.steps.length) {
           good.current = params;
           setLive({ ...data.scene, sliders: scene.sliders });
         } else {
@@ -89,7 +89,6 @@ function sliderMax(sl: LessonSceneSlider, values: LessonScene["values"]) {
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; palette: Palette }) {
-  const total = scene.steps.length;
   const [params, setParams] = useState(scene.params);
   const [step, setStep] = useState(0);
   const [p, setP] = useState(0);
@@ -107,6 +106,12 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
 
   const client = isClientComputed(scene.template);
   const { live, busy } = useLiveScene(scene, params, setParams);
+  // New numbers can need more or fewer steps (a bigger number has more prime factors).
+  const captions = client ? scene.steps : live.steps;
+  const total = captions.length;
+  useEffect(() => {
+    setStep((s) => Math.min(s, total - 1));
+  }, [total]);
   const values = useMemo(
     () => (isClientComputed(scene.template) ? computeValues(scene.template, params) : live.values),
     [scene.template, params, live.values],
@@ -188,7 +193,7 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
 
   const Renderer = SCENE_RENDERERS[scene.template];
   // Server captions may also carry {placeholders} (the formula template does); fill them the same way.
-  const caption = fillCaption((client ? scene.steps[step] : live.steps[step]) ?? "", values);
+  const caption = fillCaption(captions[Math.min(step, total - 1)] ?? "", values);
   const big = scene.band === "early";
   const btn =
     "inline-flex items-center justify-center gap-1 rounded-lg border px-3 font-medium transition-colors hover:bg-black/5 active:scale-[0.98] disabled:opacity-40";
@@ -250,7 +255,7 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
       </div>
 
       <div className="flex items-center gap-1.5" aria-label={`Step ${step + 1} of ${total}`}>
-        {scene.steps.map((_, i) => (
+        {captions.map((_, i) => (
           <button
             key={i}
             type="button"
@@ -267,6 +272,9 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
 
       {scene.sliders.length ? (
         <div className="space-y-3 pt-1">
+          <p className="text-sm font-medium" style={{ color: palette.text }}>
+            Try it: move the slider and see what changes.
+          </p>
           {scene.sliders.map((sl) => {
             const max = client ? sliderMax(sl, values) : sl.max;
             const val = Math.min(Number(params[sl.id] ?? sl.default), max);
@@ -281,6 +289,8 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
                   onValueChange={([x]) => {
                     setPlaying(false);
                     setP(1);
+                    // Explore scenes name the caption that talks about the slider: show it while moving.
+                    if (typeof live.values.sliderStep === "number") setStep(live.values.sliderStep);
                     setParams((prev) => {
                       const nextP = { ...prev, [sl.id]: x };
                       if (!client) return nextP;
@@ -292,7 +302,7 @@ export function LessonScenePlayer({ scene, palette }: { scene: LessonScene; pale
                   }}
                   aria-label={sl.label}
                 />
-                <span className="w-8 text-right font-semibold tabular-nums">{val}</span>
+                <span className="min-w-8 text-right font-semibold tabular-nums">{val}</span>
               </label>
             );
           })}

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { spokenMathForDisplay } from "@/lib/spoken-math-display";
 import { spokenListForDisplay } from "@/lib/spoken-list-display";
+import { lessonStepForDisplay } from "@/lib/lesson-step-display";
 import { Bot, Mic, MicOff, PhoneOff, Send, Square, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,10 +19,11 @@ import {
   ensureUploadedImageIds,
   useTutorImageAttach,
 } from "@/components/image-attach-control";
-import type { LessonCard as LessonCardData, TranscriptLine, VoiceState } from "@/types/voice";
+import type { LessonBuild, LessonCard as LessonCardData, TranscriptLine, VoiceState } from "@/types/voice";
 import { AiWaveform } from "./ai-waveform";
 import { VoiceButton } from "./VoiceButton";
 import { LessonGlossary, LessonProgress } from "@/components/learning/lesson-progress";
+import { LessonPreparing } from "@/components/learning/lesson-preparing";
 
 const START_LABEL: Record<VoiceState, string> = {
   IDLE: "Start Talking",
@@ -123,7 +125,7 @@ function MessageBubble({
             {isUser ? (
               line.text
             ) : line.text ? (
-              <TutorMessageProse text={spokenListForDisplay(spokenMathForDisplay(line.text))} className="break-words tutor-message-content" />
+              <TutorMessageProse text={lessonStepForDisplay(spokenListForDisplay(spokenMathForDisplay(line.text)))} className="break-words tutor-message-content" />
             ) : null}
             {images.length > 0 ? (
               <TextbookImageGallery
@@ -189,9 +191,12 @@ export function VoiceTutor({
   onSendText,
   micless = false,
   lessonCard = null,
+  lessonBuild = null,
 }: {
   /** Topic lesson in progress (voice lesson_step event); null outside lesson mode. */
   lessonCard?: LessonCardData | null;
+  /** A picked lesson still being prepared (voice lesson_progress event). */
+  lessonBuild?: LessonBuild | null;
   /** Session is running without a microphone (typing only). */
   micless?: boolean;
   subject: string;
@@ -279,7 +284,7 @@ export function VoiceTutor({
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [transcript, showThinking, state]);
+  }, [transcript, showThinking, state, lessonBuild?.status]);
 
   useEffect(() => {
     if (transcript.length === 0) {
@@ -441,6 +446,17 @@ export function VoiceTutor({
             ))}
 
           {showThinking ? <ThinkingBubble /> : null}
+
+          {/* Last in the chat, so it stays in view while the student asks other things. */}
+          {live && lessonBuild ? (
+            <div className="pl-[42px] pr-1">
+              <LessonPreparing
+                build={lessonBuild}
+                disabled={state === "THINKING" || state === "PROCESSING"}
+                onSay={onSendText ? (text) => onSendText(text) : undefined}
+              />
+            </div>
+          ) : null}
 
           {error ? <p className="text-center text-sm text-destructive px-4">{error}</p> : null}
         </div>

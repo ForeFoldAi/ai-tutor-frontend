@@ -9,10 +9,41 @@ const SENTENCE_RE = /(?<=[.?!])\s+(?=[A-Z"'(])/;
 // Sentences that still describe the topic just named (kept on its line).
 const DETAIL_RE = /^(It|This)\s+(covers|includes|has|is about|explains)\b/i;
 
+/**
+ * The lesson roadmap: "Here are the teaching steps: 1. The Locker Puzzle. 2. Factors and Open
+ * Lockers. … 9. Finding the Next Square. First, think about this: …" → one step per line.
+ */
+function numberedListForDisplay(text: string): string {
+  const head = /:\s+1\.\s+/.exec(text);
+  if (!head) return text;
+  const starts: { at: number; body: number }[] = [{ at: head.index + 1, body: head.index + head[0].length }];
+  for (let k = 2; ; k++) {
+    // "2. " must start after a finished title ("…Puzzle. 2. Factors"), counting up from 1.
+    const re = new RegExp(`(?<=[.?!])\\s+${k}\\.\\s+(?=[A-Z"'(])`, "g");
+    re.lastIndex = starts[starts.length - 1].body;
+    const m = re.exec(text);
+    if (!m) break;
+    starts.push({ at: m.index, body: m.index + m[0].length });
+  }
+  if (starts.length < 3) return text;
+  const items = starts.map((st, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].at : text.length;
+    return text.slice(st.body, end).trim();
+  });
+  // The last item runs on into the next sentence: keep its first sentence only.
+  const last = items[items.length - 1];
+  const cut = /[.?!](?=\s+[A-Z"'(])/.exec(last);
+  const outro = cut ? last.slice(cut.index + 1).trim() : "";
+  items[items.length - 1] = cut ? last.slice(0, cut.index + 1) : last;
+  const intro = text.slice(0, head.index + 1).trim();
+  const lines = items.map((t, i) => `${i + 1}. ${t.replace(/\.$/, "")}`);
+  return [intro, lines.join("\n"), outro].filter(Boolean).join("\n\n");
+}
+
 export function spokenListForDisplay(text: string): string {
   if (!text || text.includes("\n-") || text.includes("\n•")) return text;
   const matches = [...text.matchAll(ITEM_RE)];
-  if (matches.length < 3) return text;
+  if (matches.length < 3) return numberedListForDisplay(text);
   const word = matches[0][1];
   if (matches.some((m) => m[1] !== word)) return text;
   // Numbers must count up from the first item (1, 2, 3 …), so a stray "Topic 4:" in prose is left alone.

@@ -52,6 +52,10 @@ type Prim = {
   y1?: number;
   rot?: { c: XY; by: number };
   slide?: { dx: number; from: number };
+  cols?: number;
+  rows?: number;
+  on?: number[];
+  numbers?: boolean;
 };
 
 const ANIMATED = new Set(["orbit", "flow", "slide"]);
@@ -264,6 +268,23 @@ export function GeoScene({ v, step, p, palette }: RendererProps) {
         );
         break;
       }
+      case "cells": {
+        const cols = q.cols ?? 1, rows = q.rows ?? 1;
+        out.push(
+          <g key={key} opacity={t}>
+            {(q.on ?? []).map((n) => {
+              const cx = (n - 1) % cols, cy = rows - 1 - Math.floor((n - 1) / cols);
+              return q.numbers ? (
+                <text key={n} x={X(cx + 0.5)} y={Y(cy + 0.5) + (q.fs ?? 12) * 0.36} fontSize={q.fs ?? 12} textAnchor="middle" fill={palette.text} fontWeight={500}>{n}</text>
+              ) : (
+                <rect key={n} x={X(cx + 0.05)} y={Y(cy + 0.95)} width={0.9 * k} height={0.9 * k} rx={2} fill={fillC} fillOpacity={q.fill === "none" ? 0 : q.op ?? 0.25}
+                  stroke={q.color === "none" ? "none" : stroke} strokeWidth={sw} />
+              );
+            })}
+          </g>,
+        );
+        break;
+      }
       case "path": {
         const pts = (q.pts ?? []).map(P);
         const nShow = Math.max(2, Math.round(pts.length * t));
@@ -388,6 +409,8 @@ export const GEO_TEMPLATES = [
   "unit_convert", "time_elapsed", "atom_model", "periodic_table", "chemical_equation", "molecule", "solar_system",
   "magnet_field", "forces_sim", "friction_sim", "heat_transfer", "prism_sim", "punnett_square",
   "place_value_chart", "fraction_multiply", "solid_views", "polynomial_theorem", "euclid_postulates", "division_lemma", "trig_identity", "circle_segment", "combined_solid", "money", "calendar_month", "position_words", "ruler_measure", "thermometer", "indicator_test", "electric_heating", "eye_vision", "free_fall", "allotropes", "natural_phenomena", "bar_model", "bio_figure", "mirror_image",
+  "solve_equation", "percent_change", "round_number", "standard_form", "recurring_decimal", "compare_numbers",
+  "toggle_lockers", "factor_pairs", "square_tiles", "last_digit", "square_between", "repeated_percent", "mean_level", "diagonal_shapes", "scale_shape", "power_ladder",
 ] as const;
 
 export const GEO_RENDERERS = Object.fromEntries(GEO_TEMPLATES.map((t) => [t, GeoScene])) as Record<

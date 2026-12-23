@@ -16,6 +16,7 @@ import { ArrowLeft, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { VoiceTutor } from "@/components/voice/VoiceTutor";
+import { useLessonPlace } from "@/lib/lesson-place";
 import { useVoiceTutor } from "@/hooks/voice/useVoiceTutor";
 import { useAuthStore } from "@/lib/auth-store";
 import { chapterSelectionPath } from "@/lib/tutor-chapter-nav";
@@ -74,8 +75,9 @@ export default function VoiceTutorPage() {
   }, [primaryChapterId]);
 
   /** Normal reply / Topic lesson toggle; each visit starts on Normal reply. */
-  const [replyMode, setReplyMode] = useState<TutorReplyMode>("normal");
-  const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns, replyMode });
+  const [replyMode, setReplyMode] = useState<TutorReplyMode>("lesson"); // Learning is the default; Revision is one tap away.
+  const lessonPlace = useLessonPlace(primaryChapterId);
+  const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns, replyMode, lessonPlace });
 
   // Keep the spoken conversation: saved as its own thread in this chapter's chat history.
   const savedTranscriptRef = useRef(0);
@@ -213,14 +215,16 @@ export default function VoiceTutorPage() {
               <ArrowLeft className="h-4 w-4" />
             </Button>
           )}
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground min-w-0">
+          {/* On phones the strip below names the chapter: the subject here only overlapped the controls. */}
+          <div className="hidden sm:flex items-center gap-2 text-sm font-semibold text-foreground min-w-[5rem]">
             <BookOpen className="h-4 w-4 text-primary shrink-0" />
             <span className="truncate">{subjectLabel} Tutor</span>
           </div>
           {primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
             <CurrentTopicLine
               chapterId={primaryChapterId}
-              className="hidden max-w-[16rem] md:flex"
+              // Below xl the header has no room: it squeezed the subject to "M" (live test 2026-12-21).
+              className="hidden max-w-[16rem] xl:flex"
               activeTopicTitle={voice.lessonCard?.topicTitle}
             />
           ) : null}
@@ -238,33 +242,23 @@ export default function VoiceTutorPage() {
             )}
             {scope && scope.chapterNames.length > 0 && (
               <>
-                <span className="text-border">·</span>
-                <span className="truncate">{scope.chapterNames[0]}</span>
+                <span className="hidden text-border xl:inline">·</span>
+                <span className="hidden truncate xl:inline">{scope.chapterNames[0]}</span>
               </>
             )}
           </div>
         </div>
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <span className="sm:hidden inline-flex items-center gap-1 text-[10px] font-medium">
-            {isLive ? (
-              <>
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-emerald-600 dark:text-emerald-400">Live</span>
-              </>
-            ) : voice.state === "CONNECTING" ? (
-              <span className="text-amber-600 dark:text-amber-400">…</span>
-            ) : null}
-          </span>
           {isLive && (
             <Badge
               variant="outline"
-              className="font-mono text-xs tabular-nums border-border text-foreground bg-muted/50 px-2.5 py-0.5"
+              className="hidden sm:inline-flex font-mono text-xs tabular-nums border-border text-foreground bg-muted/50 px-2.5 py-0.5"
             >
               {String(Math.floor(callSeconds / 60)).padStart(2, "0")}:
               {String(callSeconds % 60).padStart(2, "0")}
             </Badge>
           )}
-          <span className="text-xs text-muted-foreground hidden sm:inline">
+          <span className="text-xs text-muted-foreground hidden xl:inline">
             {isLive ? "Connected" : voice.state === "CONNECTING" ? "Connecting…" : "Ready"}
           </span>
           {scope && primaryChapterId != null && !Number.isNaN(primaryChapterId) ? (
@@ -294,13 +288,20 @@ export default function VoiceTutorPage() {
       </header>
 
       {scope && scope.chapterNames.length > 0 && (
-        <div className="sm:hidden shrink-0 px-3 py-1 border-b border-border text-[11px] text-muted-foreground truncate bg-muted/30">
+        <div className="sm:hidden shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border text-[11px] text-muted-foreground bg-muted/30">
+          <span className="min-w-0 flex-1 truncate">
+            {isLive ? (
+              <span className="text-emerald-600 dark:text-emerald-400">Live · </span>
+            ) : voice.state === "CONNECTING" ? (
+              <span className="text-amber-600 dark:text-amber-400">Connecting · </span>
+            ) : null}
+            {scope.chapterNames[0]}
+          </span>
           {isLive ? (
-            <span className="text-emerald-600 dark:text-emerald-400">Live · </span>
-          ) : voice.state === "CONNECTING" ? (
-            <span className="text-amber-600 dark:text-amber-400">Connecting · </span>
+            <span className="shrink-0 font-mono tabular-nums text-foreground">
+              {String(Math.floor(callSeconds / 60)).padStart(2, "0")}:{String(callSeconds % 60).padStart(2, "0")}
+            </span>
           ) : null}
-          {scope.chapterNames[0]}
         </div>
       )}
 
@@ -334,6 +335,7 @@ export default function VoiceTutorPage() {
           hint={voice.hint}
           transcript={voice.transcript}
           lessonCard={voice.lessonCard}
+          lessonBuild={voice.lessonBuild}
           accessToken={token}
           muted={voice.muted}
           level={voice.level}

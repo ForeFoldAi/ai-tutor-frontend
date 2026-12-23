@@ -46,6 +46,8 @@ export const SERVER_TEMPLATES = [
   "unit_convert", "time_elapsed", "atom_model", "periodic_table", "chemical_equation", "molecule", "solar_system",
   "magnet_field", "forces_sim", "friction_sim", "heat_transfer", "prism_sim", "punnett_square", "cube_number",
   "place_value_chart", "fraction_multiply", "solid_views", "polynomial_theorem", "euclid_postulates", "division_lemma", "trig_identity", "circle_segment", "combined_solid", "money", "calendar_month", "position_words", "ruler_measure", "thermometer", "indicator_test", "electric_heating", "eye_vision", "free_fall", "allotropes", "natural_phenomena", "bar_model", "bio_figure", "mirror_image",
+  "solve_equation", "percent_change", "round_number", "standard_form", "recurring_decimal", "compare_numbers",
+  "toggle_lockers", "factor_pairs", "square_tiles", "last_digit", "square_between", "repeated_percent", "mean_level", "diagonal_shapes", "scale_shape", "power_ladder",
 ] as const;
 export type ServerTemplate = (typeof SERVER_TEMPLATES)[number];
 
