@@ -9,7 +9,9 @@
 import type { RelatedTextbookImage } from "@/components/assistant-message-content";
 import {
   advance,
+  activeCheck,
   afterAskFirst,
+  afterAskFirstCorrect,
   afterCheck,
   afterExam,
   afterExplainBack,
@@ -23,6 +25,7 @@ import {
   hintFor,
   hookAgain,
   isDontKnow,
+  isStepRequest,
   isTopicRequest,
   lessonCard,
   currentInteractive,
@@ -30,13 +33,23 @@ import {
   jumpToStep,
   lessonCommand,
   lessonContextForChat,
-  lessonIntro,
-  lessonOpening,
   listStepsOutcome,
+  endsWithQuestion,
   looksLikeSideQuestion,
   parseJumpStep,
   repeatStep,
   resumePrompt,
+  askAgain,
+  isEmptyReply,
+  answeredEarlier,
+  offersAnswer,
+  openingOutcome,
+  resumeAtPlace,
+  startsOver,
+  wantsToContinue,
+  type LessonPlace,
+  withSaid,
+  yesNoFirst,
   startLesson,
   stepFigures,
   stepSpeech,
@@ -50,6 +63,18 @@ import {
   type LessonState,
   type TopicLessonPayload,
 } from "@/lib/topic-lesson";
+import {
+  isWaitingRemark,
+  LESSON_GRACE_MS,
+  lessonStatusText,
+  lessonWaitText,
+  type LessonBuildHandle,
+} from "@/lib/lesson-build";
+
+/** "yes", "okay", "no" — a reply to the think-first prompt that is not an attempt at it. */
+function isBareAck(text: string): boolean {
+  return /^(?:yes+|yeah|yep|yup|ya|sure|okay|ok|alright|fine|no+|nope|nah|hmm+|um+)[\s.,!?]*(?:(?:go on|continue|please|sure)[\s.,!?]*)?$/i.test((text || "").trim());
+}
 
 export type TextLesson = LessonState & { paused?: boolean; path?: "quick" | "full" };
 
@@ -73,9 +98,9 @@ export type TextLessonResult =
       scene?: LessonSceneData;
     }
   /** A side question: answer it with the normal chat, then add `text`. */
-  | { kind: "resume"; text: string; lessonContext: string; card: LessonCard };
+  | { kind: "resume"; text: string; lessonContext: string; card: LessonCard; /** Lesson picked up again to answer this. */ lesson?: TextLesson };
 
-function scopeBody(scope: LessonScope) {
+export function scopeBody(scope: LessonScope) {
   return {
     board: scope.board,
     class_level: scope.classLevel,
@@ -90,7 +115,7 @@ function scopeBody(scope: LessonScope) {
 export type PostJson = <T>(path: string, body: unknown, signal?: AbortSignal) => Promise<T | null>;
 
 // The API client is loaded on first use, so this file also runs outside the Vite app (tests).
-const postJson: PostJson = async <T,>(path: string, body: unknown, signal?: AbortSignal): Promise<T | null> => {
+export const postJson: PostJson = async <T,>(path: string, body: unknown, signal?: AbortSignal): Promise<T | null> => {
   try {
     const { authFetch } = await import("@/api");
     const res = await authFetch(path, {
@@ -133,10 +158,15 @@ async function gradeCheck(post: PostJson, question: string, expected: string, an
 }
 
 async function gradePoints(post: PostJson, question: string, points: string[], answer: string, signal?: AbortSignal) {
-  if (!points.length) return { covered: [] as number[], missed: [] as string[] };
-  const r = await post<{ covered?: number[] }>("/auth/topic-lesson/grade", { question, points, answer }, signal);
+  if (!points.length) return { covered: [] as number[], missed: [] as string[], notAnswer: false };
+  const r = await post<{ covered?: number[]; not_answer?: boolean }>("/auth/topic-lesson/grade", { question, points, answer }, signal);
   const covered = Array.isArray(r?.covered) ? r!.covered : [];
-  return { covered, missed: points.filter((_, i) => !covered.includes(i)) };
+  return {
+    covered,
+    missed: points.filter((_, i) => !covered.includes(i)),
+    // A right point always counts; otherwise a question or remark must not cost a try or marks.
+    notAnswer: !covered.length && (!!r?.not_answer || endsWithQuestion(answer)),
+  };
 }
 
 function reply(out: LessonOutcome, lead = ""): TextLessonResult {
@@ -147,7 +177,8 @@ function reply(out: LessonOutcome, lead = ""): TextLessonResult {
   const interactive = state && out.showFigures && !scene ? currentInteractive(state) : undefined;
   return {
     kind: "reply",
-    text: lead ? `${lead}\n\n${out.say}` : out.say,
+    // One newline after a heading: the chat hides a heading that stands alone before a blank line.
+    text: lead ? `${lead}${lead.startsWith("#") ? "\n" : "\n\n"}${out.say}` : out.say,
     images,
     lesson: state,
     card: state ? lessonCard(state) : null,
@@ -226,6 +257,14 @@ export async function textLessonTurn(
     post?: PostJson;
     lastTutorText?: string;
     mode?: TutorReplyMode;
+    /** Build a lesson in the background (lib/lesson-build.ts). Unset: wait for it here. */
+    startBuild?: (topicIndex: number, topicTitle: string) => LessonBuildHandle;
+    /** Lesson the student is waiting for now. */
+    waiting?: LessonBuildHandle | null;
+    /** The lesson the background build finished: it starts by itself, and is not fetched again. */
+    lessonReady?: TopicLessonPayload;
+    /** Where the student stopped in this chapter, by voice or typing (lib/lesson-place.ts). */
+    place?: LessonPlace | null;
   } = {},
 ): Promise<TextLessonResult | null> {
   const { signal } = opts;
@@ -235,10 +274,47 @@ export async function textLessonTurn(
   // "3" right after "Which topic would you like to learn first?" picks topic 3.
   if (!active) message = topicPick(message, opts.lastTutorText || "") ?? message;
 
+  // Back after ending a call or chat: "continue" means the lesson they were in.
+  if (!active && opts.place && wantsToContinue(message)) message = `Continue topic ${opts.place.topicIndex + 1}`;
+  const place = startsOver(message) ? null : opts.place;
+
+  // A finished build just opens; only an unfinished one is waited for.
+  const waiting = opts.lessonReady || opts.waiting?.card().status === "ready" ? null : opts.waiting;
+  // A plain message; the lesson that was open (if any) stays where it is.
+  const say = (text: string): TextLessonResult => ({ kind: "reply", text, images: [], lesson: lesson ?? null, card: null });
+  if (waiting && !active && !isTopicRequest(message) && isWaitingRemark(message)) return say(lessonStatusText(waiting.card()));
+
   const open = async (resolved: TopicLessonPayload): Promise<TextLessonResult | null> => {
-    if (lesson && lesson.topicIndex === resolved.topic_index && lesson.phase !== "done") return resumeAfterToggle(lesson);
+    if (lesson && lesson.topicIndex === resolved.topic_index && lesson.phase !== "done" && !startsOver(message)) {
+      waiting?.stop();
+      return resumeAfterToggle(lesson);
+    }
+    if (waiting && waiting.card().topicIndex === resolved.topic_index) return say(lessonStatusText(waiting.card()));
     opts.onPreparing?.(resolved.topic_title);
-    const full = await fetchLesson(post, scope, { topicIndex: resolved.topic_index }, signal);
+    const opening = `### ${opts.lessonReady ? "Your lesson is ready! Let's" : "Sure! Let's"} learn topic ${resolved.topic_index + 1}, ${resolved.topic_title.replace(/[?.!]+$/, "")}.`;
+    let full: TopicLessonPayload | null;
+    if (opts.lessonReady) {
+      full = opts.lessonReady;
+    } else if (opts.startBuild) {
+      const build = opts.startBuild(resolved.topic_index, resolved.topic_title);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      full = await Promise.race([
+        build.first,
+        new Promise<null>((done) => {
+          timer = setTimeout(() => done(null), LESSON_GRACE_MS);
+          signal?.addEventListener("abort", () => done(null), { once: true });
+        }),
+      ]);
+      clearTimeout(timer);
+      if (signal?.aborted) {
+        build.stop();
+        return say(`Stopped. Type **start topic ${resolved.topic_index + 1}** when you want this lesson.`);
+      }
+      if (!full) return say(`${opening}\n\n${lessonWaitText(build.card())}`);
+      build.stop();
+    } else {
+      full = await fetchLesson(post, scope, { topicIndex: resolved.topic_index }, signal);
+    }
     const state = full ? startLesson(full, "text") : null;
     // The topic was found but its plan could not be built (usually the AI is out of quota):
     // say so, instead of handing the message to normal chat as if it were a question.
@@ -254,12 +330,13 @@ export async function textLessonTurn(
     // Next topic's plan is built now, so "next topic" opens at once.
     if (state.topicIndex + 1 < state.totalTopics) void fetchLesson(post, scope, { topicIndex: state.topicIndex + 1 });
     return reply(
-      { state, say: lessonIntro(state), showFigures: true },
-      `### ${lessonOpening(state.topicIndex, state.topicTitle)}`,
+      openingOutcome(state, place),
+      opening,
     );
   };
 
-  if (isTopicRequest(message)) {
+  if (opts.lessonReady) return open(opts.lessonReady);
+  if (isTopicRequest(message) && !(active && isStepRequest(message))) {
     const resolved = await fetchLesson(
       post,
       scope,
@@ -267,6 +344,16 @@ export async function textLessonTurn(
       signal,
     );
     if (resolved) return open(resolved);
+  }
+  // An answer, not a topic: checked by the chat, with the lesson they were in picked up again.
+  if (!active && offersAnswer(message)) {
+    if (!opts.place || waiting) return null;
+    const saved = await fetchLesson(post, scope, { topicIndex: opts.place.topicIndex }, signal);
+    const state = saved ? startLesson(saved, "text") : null;
+    const at = state ? resumeAtPlace(state, opts.place) : null;
+    if (!at) return null;
+    const marked = answeredEarlier(at, message);
+    return marked ? reply(marked) : { ...resumeFrom(at), lesson: at } as TextLessonResult;
   }
   // Topic just finished: "answers of the 3 questions" / "first question" mean the practice test.
   if (lesson && !lesson.paused && lesson.phase === "done") {
@@ -280,10 +367,12 @@ export async function textLessonTurn(
     const resolved = await fetchLesson(
       post,
       scope,
-      { topicRef: message, currentIndex: lesson?.topicIndex, resolveOnly: true, matchContent: true },
+      // While a picked lesson is being built, a question is just answered: it must not replace the pick.
+      { topicRef: message, currentIndex: lesson?.topicIndex, resolveOnly: true, matchContent: !waiting },
       signal,
     );
     if (resolved) return open(resolved);
+    if (waiting) return null;
     return { kind: "reply", text: WHICH_TOPIC_PROMPT, images: [], lesson: lesson ?? null, card: null };
   }
   if (!active || !lesson) return null;
@@ -305,6 +394,9 @@ export async function textLessonTurn(
     if (idx != null) return reply(jumpToStep(lesson, idx));
   }
 
+  const earlier = answeredEarlier(lesson, message);
+  if (earlier) return reply(earlier);
+
   let out: LessonOutcome | null = null;
   switch (lesson.phase) {
     case "hook":
@@ -315,25 +407,36 @@ export async function textLessonTurn(
       else out = afterHook(lesson, openLead(message));
       break;
     case "check": {
-      // ask_first think-first: any answer (or skip) reveals the teach block — do not grade yet.
+      // ask_first think-first: a right answer is credited; anything else reveals the teach block.
       if (lesson.askFirstPending) {
         if (cmd === "next") out = afterAskFirst(lesson, "Okay, let's find out.");
         else if (cmd === "repeat" || cmd === "example" || cmd === "hint") out = afterAskFirst(lesson, "Okay, here is the idea.");
         else if (isDontKnow(message)) out = afterAskFirst(lesson, "No problem, let's find out together.");
         else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
-        else out = afterAskFirst(lesson, openLead(message));
+        else {
+          // The think-first question is the step's check: a right answer now counts.
+          const ask = activeCheck(lesson);
+          const grade =
+            isBareAck(message) || !ask.answer ? null : await gradeCheck(post, ask.question, ask.answer, message, signal);
+          out = grade === "CORRECT" ? afterAskFirstCorrect(lesson) : afterAskFirst(lesson, openLead(message));
+        }
         break;
       }
       const check = currentCheck(lesson);
       if (!check) break;
+      const half = yesNoFirst(lesson, message, check.question, check.expected);
       if (cmd === "next") out = advance(lesson, `Okay. The answer is: ${bare(check.expected)}.`);
       else if (cmd === "repeat") out = repeatStep(lesson);
       else if (cmd === "example") out = exampleFor(lesson);
       else if (cmd === "hint") out = hintFor(lesson);
       else if (isDontKnow(message)) out = afterCheck(lesson, "INCORRECT");
+      else if (half && half !== "WRONG") out = half;
+      else if (!half && isEmptyReply(message, check.question)) out = askAgain(lesson);
       else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
       else {
-        const grade = await gradeCheck(post, check.question, check.expected, message, signal);
+        const grade = half
+          ? "INCORRECT"
+          : await gradeCheck(post, check.question, check.expected, withSaid(lesson, message, check.question), signal);
         if (grade === "NOT_AN_ANSWER") return resumeFrom(lesson);
         out = afterCheck(
           lesson,
@@ -348,20 +451,26 @@ export async function textLessonTurn(
       if (cmd === "next" || isDontKnow(message)) out = afterExplainBack(lesson, pts, 0);
       else if (cmd === "repeat") out = repeatStep(lesson);
       else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
+      else if (isEmptyReply(message, lesson.plan.explain_back.prompt)) out = askAgain(lesson);
       else {
         const g = await gradePoints(post, lesson.plan.explain_back.prompt, pts, message, signal);
+        if (g.notAnswer) return resumeFrom(lesson);
         out = afterExplainBack(lesson, g.missed, g.covered.length);
       }
       break;
     }
     case "exam": {
       const q = examQuestions(lesson)[lesson.exam];
+      const half = q ? yesNoFirst(lesson, message, q.question, q.answer_points.join(" ")) : null;
       if (!q) out = finish(lesson);
       else if (cmd === "next" || isDontKnow(message)) out = afterExam(lesson, q.answer_points, 0, { reveal: true });
       else if (cmd === "repeat") out = repeatStep(lesson);
       else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
+      else if (half) out = half === "WRONG" ? afterExam(lesson, q.answer_points, 0) : half;
+      else if (isEmptyReply(message, q.question)) out = askAgain(lesson);
       else {
-        const g = await gradePoints(post, q.question, q.answer_points, message, signal);
+        const g = await gradePoints(post, q.question, q.answer_points, withSaid(lesson, message, q.question), signal);
+        if (g.notAnswer) return resumeFrom(lesson);
         out = afterExam(lesson, g.missed, g.covered.length);
       }
       break;

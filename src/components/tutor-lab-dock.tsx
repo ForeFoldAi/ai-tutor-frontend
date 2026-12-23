@@ -158,8 +158,9 @@ function TutorLabDockBody({
           <p className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: accent }}>
             Interactive lab
           </p>
-          <h2 className="text-sm font-semibold leading-snug text-foreground">{title}</h2>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{blurb}</p>
+          {/* The dock is always a light panel: theme colours (near-white in dark mode) vanished on bg-white. */}
+          <h2 className="text-sm font-semibold leading-snug text-slate-900">{title}</h2>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">{blurb}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
           {headerControl}
@@ -167,7 +168,7 @@ function TutorLabDockBody({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8 shrink-0"
+            className="h-8 w-8 shrink-0 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             onClick={onClose}
             aria-label="Close interactive lab"
           >

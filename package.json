@@ -16,7 +16,7 @@
     "deploy": "npx vercel",
     "deploy:prod": "npx vercel --prod",
     "sync:topic-lesson": "node scripts/sync-topic-lesson.mjs",
-    "test:topic-lesson": "npx tsx src/lib/text-lesson.test.ts",
+    "test:topic-lesson": "npx tsx src/lib/text-lesson.test.ts && npx tsx src/lib/lesson-build.test.ts",
     "test:lesson-scene": "npx tsx src/components/lesson-scene/scene-math.test.ts"
   },
   "dependencies": {
