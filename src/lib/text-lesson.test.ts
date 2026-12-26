@@ -75,10 +75,32 @@ lesson = r.lesson;
 grade = "CORRECT";
 r = await textLessonTurn("Answer 1", lesson, scope, { post });
 if (r?.kind !== "reply") throw new Error();
+// The step is settled: the student chooses "next step" or "more examples".
+assert.equal(r.lesson?.phase, "ready");
+assert.match(r.text, /Shall we move on to step 2, Part 2, or would you like more examples of this step\?$/);
+assert.doesNotMatch(r.text, /### Step 2/);
+lesson = r.lesson;
+const more = await textLessonTurn("1 more plz", lesson, scope, { post });
+if (more?.kind !== "resume") throw new Error("more examples go to the chat");
+assert.match(more.ask || "", /^Give me 1 more example of "Part 1"/);
+assert.match(more.text, /^Shall we move on to step 2/);
+const doubt = await textLessonTurn("why is it called that?", lesson, scope, { post });
+assert.ok(doubt?.kind === "resume" && !doubt.ask);
+const unsure = await textLessonTurn("no", lesson, scope, { post });
+assert.ok(unsure?.kind === "reply" && /more examples/.test(unsure.text) && unsure.lesson?.phase === "ready");
+const redo = await textLessonTurn("didnt get it", lesson, scope, { post });
+assert.ok(redo?.kind === "reply" && /Simpler 1\./.test(redo.text) && redo.lesson?.phase === "ready");
+r = await textLessonTurn("k nxt", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
 assert.match(r.text, /### Step 2 of 2/);
 lesson = r.lesson;
 
+const early = await textLessonTurn("gimme more exmples", lesson, scope, { post });
+assert.ok(early?.kind === "resume" && /open question: Question 2/.test(early.ask || ""));
 r = await textLessonTurn("Answer 2", lesson, scope, { post });
+if (r?.kind !== "reply") throw new Error();
+assert.match(r.text, /explain the topic in your own words, or would you like more examples/);
+r = await textLessonTurn("yes", r.lesson, scope, { post });
 if (r?.kind !== "reply") throw new Error();
 assert.match(r.text, /\*\*Explain it back:\*\* Explain it back\./);
 lesson = r.lesson;
@@ -175,7 +197,7 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   const credited = afterAskFirstCorrect(s0!);
   assert.equal(credited.state?.correct, 1);
   assert.equal(credited.state?.asked, 1);
-  assert.equal(credited.state?.phase, "explain_back"); // one-step plan: moved past the check
+  assert.equal(credited.state?.phase, "ready"); // settled: next step or more examples
   assert.doesNotMatch(credited.say, /What is the main definition of urbanisation/);
   assert.match(credited.say, /that's right/);
 
@@ -311,6 +333,33 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.equal(start?.kind, "reply");
 }
 
+// How students text, and asking about the whole chapter.
+{
+  const { stepChoice, isChapterSummaryRequest, isDontKnow, lessonCommand, startLesson } = await import("./topic-lesson");
+  const says: [string, string[]][] = [
+    ["next", ["next", "nxt", "k nxt", "ok", "okkk", "kk", "s", "yesss", "ya", "yes pls", "next step", "nxt stp plz", "lets go to next step", "move on", "mov to next", "continue", "got it", "understood", "i undrstood", "ok i understood this well now move to the next step please", "no need", "no more examples", "enough examples, next", "i dont need more examples", "no thanks", "skip", "done sir", "what next?", "👍"]],
+    ["more", ["more", "1 more", "one more plz", "more examples", "more exmples pls", "need more egs", "i want one more example", "can u give me another example?", "gimme 2 more exampls", "example", "yes more", "next example", "anothr one", "some more examples of square numbers", "didnt understand, give more examples", "practice more"]],
+    ["repeat", ["explain again", "expln agn", "i didnt understand", "not clear", "didnt get it", "once more", "repeat", "confused", "no i dont understand"]],
+    ["stop", ["stop", "stop the lesson", "pause"]],
+    ["unclear", ["no", "nope", "wait", "not yet", "hmm"]],
+  ];
+  for (const [want, msgs] of says) for (const m of msgs) assert.equal(stepChoice(m), want, m);
+  for (const m of ["why is 4 a square number?", "what is an example of erosion?", "next topic", "nxt topic", "start topic 3", "go to step 3", "list steps", "summarize the chapter", "photosynthesis", "i have a doubt in this", "Leaves make food"])
+    assert.equal(stepChoice(m), null, m);
+  for (const m of ["Can you summarize the chapters topics present under this chapter?", "summarize this chapter", "sumarize the chaptr plz", "give me a summary of all topics", "chapter summary pls", "what is this chapter about?", "explain the whole chapter"])
+    assert.equal(isChapterSummaryRequest(m), true, m);
+  for (const m of ["summarize topic 2", "summarize", "what is urbanisation?", "start topic 4", "explain square numbers", "in short, cities grew"])
+    assert.equal(isChapterSummaryRequest(m), false, m);
+  assert.equal(isDontKnow("idk"), true);
+  assert.equal(lessonCommand("nxt"), "next");
+  const q = "Can you summarize the chapters topics present under this chapter?";
+  calls.length = 0;
+  assert.equal(await textLessonTurn(q, null, scope, { post, mode: "lesson" }), null);
+  const open = { ...startLesson(plan as never, "text")!, phase: "check" as const };
+  assert.equal((await textLessonTurn(q, open, scope, { post, mode: "lesson" }))?.kind, "resume");
+  assert.equal(calls.length, 0);
+}
+
 // A question or remark during the practice test is answered, not marked wrong (screenshot 2026-12-21).
 {
   const { startLesson } = await import("./topic-lesson");
@@ -366,7 +415,7 @@ console.log("text-lesson: all checks passed");
   const two = await textLessonTurn("it can be divided by 2", one.lesson, sc, { post });
   assert.ok(two?.kind === "reply");
   assert.deepEqual(sent, ["Yes. it can be divided by 2"]);
-  assert.equal(two.lesson?.step, 1);
+  assert.deepEqual([two.lesson?.step, two.lesson?.phase], [0, "ready"]);
   const no = await textLessonTurn("No", begin, sc, { post });
   assert.ok(no?.kind === "reply" && /^Not quite/.test(no.text));
 }

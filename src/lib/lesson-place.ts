@@ -27,7 +27,9 @@ export function saveLessonPlace(userId: string, chapterId: string, card: LessonC
       if (readLessonPlace(userId, chapterId)?.topicIndex === card.topicIndex) window.localStorage.removeItem(key);
       return;
     }
-    const place: LessonPlace = { topicIndex: card.topicIndex, topicTitle: card.topicTitle, step: Math.max(0, card.step - 1) };
+    // A finished step ("ready") is not taught again: carry on at the next one.
+    const step = card.phase === "ready" ? Math.min(card.step, card.totalSteps - 1) : Math.max(0, card.step - 1);
+    const place: LessonPlace = { topicIndex: card.topicIndex, topicTitle: card.topicTitle, step };
     window.localStorage.setItem(key, JSON.stringify(place));
   } catch {
     /* private mode: the lesson just starts from the beginning next time */

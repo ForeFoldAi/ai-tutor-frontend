@@ -5,12 +5,14 @@ import type { LessonCard } from "@/types/voice";
 
 /** Commands the tutor understands in lesson mode, as one-tap buttons. */
 export const LESSON_ACTIONS: { label: string; say: string; phases: LessonCard["phase"][] }[] = [
+  { label: "Next step", say: "next step", phases: ["ready"] },
+  { label: "More examples", say: "give me more examples", phases: ["ready"] },
   { label: "Hint", say: "give me a hint", phases: ["check"] },
   { label: "Example", say: "give me an example", phases: ["check"] },
-  { label: "Explain again", say: "explain it again", phases: ["check", "explain_back", "exam"] },
-  { label: "List steps", say: "list steps", phases: ["hook", "check", "explain_back", "exam"] },
+  { label: "Explain again", say: "explain it again", phases: ["check", "ready", "explain_back", "exam"] },
+  { label: "List steps", say: "list steps", phases: ["hook", "check", "ready", "explain_back", "exam"] },
   { label: "Skip", say: "skip this", phases: ["hook", "check", "explain_back", "exam"] },
-  { label: "Pause lesson", say: "stop the lesson", phases: ["hook", "check", "explain_back", "exam"] },
+  { label: "Pause lesson", say: "stop the lesson", phases: ["hook", "check", "ready", "explain_back", "exam"] },
   { label: "Next topic", say: "next topic", phases: ["done"] },
   { label: "Exam practice", say: "show me the test answers", phases: ["done"] },
 ];
@@ -19,6 +21,7 @@ export function lessonPercent(card: LessonCard): number {
   if (card.phase === "done") return 100;
   if (card.phase === "hook") return 0;
   if (card.phase === "explain_back" || card.phase === "exam") return 92;
+  if (card.phase === "ready") return Math.round((card.step / Math.max(1, card.totalSteps)) * 90);
   return Math.round(((card.step - 1) / Math.max(1, card.totalSteps)) * 90);
 }
 
@@ -29,6 +32,8 @@ export function lessonStage(card: LessonCard): string {
       return "Getting started";
     case "check":
       return `Step ${card.step} of ${card.totalSteps}`;
+    case "ready":
+      return `Step ${card.step} of ${card.totalSteps} done`;
     case "explain_back":
       return "Explain it back";
     case "exam":
@@ -120,7 +125,7 @@ export function LessonProgress({
               disabled={disabled}
               className={cn(
                 "h-7 shrink-0 whitespace-nowrap rounded-full px-3 text-xs",
-                a.label === "Next topic" && "border-indigo-400 text-indigo-700 dark:text-indigo-300",
+                (a.label === "Next topic" || a.label === "Next step") && "border-indigo-400 text-indigo-700 dark:text-indigo-300",
               )}
               onClick={() => onSay(a.say)}
             >
