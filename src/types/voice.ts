@@ -83,7 +83,7 @@ export type LessonCard = {
   totalTopics: number;
   step: number;
   totalSteps: number;
-  phase: "hook" | "check" | "explain_back" | "exam" | "done";
+  phase: "hook" | "check" | "ready" | "explain_back" | "exam" | "done";
   title: string;
   keyPoints: string[];
   keyTerms: { term: string; meaning: string }[];

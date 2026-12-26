@@ -27,6 +27,13 @@ import {
   isDontKnow,
   isStepRequest,
   isTopicRequest,
+  isChapterSummaryRequest,
+  isExplicitTopicRequest,
+  studentWords,
+  stepChoice,
+  readyAgain,
+  moreExamplesAsk,
+  wantsNewExamples,
   lessonCard,
   currentInteractive,
   currentScene,
@@ -98,7 +105,7 @@ export type TextLessonResult =
       scene?: LessonSceneData;
     }
   /** A side question: answer it with the normal chat, then add `text`. */
-  | { kind: "resume"; text: string; lessonContext: string; card: LessonCard; /** Lesson picked up again to answer this. */ lesson?: TextLesson };
+  | { kind: "resume"; text: string; lessonContext: string; card: LessonCard; /** Lesson picked up again to answer this. */ lesson?: TextLesson; /** Sent to the chat instead of the message ("1 more plz" does not say of what). */ ask?: string };
 
 export function scopeBody(scope: LessonScope) {
   return {
@@ -196,6 +203,17 @@ function resumeFrom(lesson: TextLesson): TextLessonResult {
   };
 }
 
+/** New examples of this step from the chat, then the lesson's open question again. */
+function moreExamples(lesson: TextLesson, message: string): TextLessonResult {
+  return {
+    kind: "resume",
+    text: resumePrompt(lesson),
+    lessonContext: lessonContextForChat(lesson),
+    card: lessonCard(lesson),
+    ask: moreExamplesAsk(lesson, message),
+  };
+}
+
 /** The student's Normal reply / Topic lesson toggle. Unset = guess from the wording. */
 export type TutorReplyMode = "normal" | "lesson";
 
@@ -206,7 +224,7 @@ export type TutorReplyMode = "normal" | "lesson";
  */
 const TOPICS_LIST_RE = new RegExp(
   [
-    String.raw`\b(?:list|name|give|show|tell|display|mention|enumerate|write)\s+(?:out\s+|down\s+)?(?:me\s+)?(?:out\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|this\s+chapter'?s?\s+|chapter\s+)?(?:main\s+|important\s+|key\s+)?(?:topics?|sub-?\s?topics?)\b`,
+    String.raw`\b(?:list|name|give|show|tell|display|mention|enumerate|write)\s+(?:out\s+|down\s+)?(?:me\s+)?(?:out\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|this\s+chapter'?s?\s+|chapter\s+)?(?:main\s+|important\s+|key\s+)?(?:topics?|sub-?\s?topics?)\b(?!\s*(?:no\.?|number)?\s*(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b))`,
     String.raw`\bwhat\s+topics?\s+(?:are\s+)?(?:present|covered|there|included|in|left|remaining)\b`,
     String.raw`\btopics?\s+(?:in|of|from|covered\s+in)\s+(?:(?:this|the|current)\s+)?chapter\b`,
     String.raw`\b(?:topics?|sub-?topics?)\s+list\b|\blist\s+of\s+(?:all\s+)?(?:the\s+)?(?:topics?|sub-?topics?)\b`,
@@ -220,7 +238,7 @@ const TOPICS_LIST_RE = new RegExp(
 );
 
 export function isTopicsListRequest(message: string): boolean {
-  return TOPICS_LIST_RE.test((message || "").trim());
+  return TOPICS_LIST_RE.test(studentWords(message).trim());
 }
 
 /** Asked when lesson mode cannot tell which topic a message is about; "3" then picks topic 3. */
@@ -336,11 +354,16 @@ export async function textLessonTurn(
   };
 
   if (opts.lessonReady) return open(opts.lessonReady);
-  if (isTopicRequest(message) && !(active && isStepRequest(message))) {
+  // "list the topics" / "summarize this chapter": the chat answers about the whole chapter.
+  if ((isTopicsListRequest(message) || isChapterSummaryRequest(message)) && !isExplicitTopicRequest(message))
+    return active && lesson ? resumeFrom(lesson) : null;
+  // "Next step or more examples?" was asked: read the reply before anything else can claim it.
+  const choice = active && lesson?.phase === "ready" ? stepChoice(message) : null;
+  if (!choice && isTopicRequest(message) && !(active && isStepRequest(message))) {
     const resolved = await fetchLesson(
       post,
       scope,
-      { topicRef: message, currentIndex: lesson?.topicIndex, resolveOnly: true },
+      { topicRef: studentWords(message), currentIndex: lesson?.topicIndex, resolveOnly: true },
       signal,
     );
     if (resolved) return open(resolved);
@@ -360,15 +383,13 @@ export async function textLessonTurn(
     const which = testRecallRequest(message);
     if (which !== null) return reply(testAnswers(lesson, which));
   }
-  // "list the topics" with no lesson running: the chat lists the chapter's topics.
-  if (!active && isTopicsListRequest(message)) return null;
   // Lesson mode with no lesson running: the question opens the topic that teaches it.
   if (opts.mode === "lesson" && !active) {
     const resolved = await fetchLesson(
       post,
       scope,
       // While a picked lesson is being built, a question is just answered: it must not replace the pick.
-      { topicRef: message, currentIndex: lesson?.topicIndex, resolveOnly: true, matchContent: !waiting },
+      { topicRef: studentWords(message), currentIndex: lesson?.topicIndex, resolveOnly: true, matchContent: !waiting },
       signal,
     );
     if (resolved) return open(resolved);
@@ -378,7 +399,7 @@ export async function textLessonTurn(
   if (!active || !lesson) return null;
 
   const cmd = lessonCommand(message);
-  if (cmd === "stop") {
+  if (cmd === "stop" || choice === "stop") {
     const paused: TextLesson = { ...lesson, paused: true };
     return {
       kind: "reply",
@@ -393,6 +414,9 @@ export async function textLessonTurn(
     const idx = parseJumpStep(message);
     if (idx != null) return reply(jumpToStep(lesson, idx));
   }
+
+  // "summarize": the chat sums up the step, it is not an answer.
+  if (cmd === "summary" && (lesson.phase === "check" || lesson.phase === "ready")) return resumeFrom(lesson);
 
   const earlier = answeredEarlier(lesson, message);
   if (earlier) return reply(earlier);
@@ -427,6 +451,7 @@ export async function textLessonTurn(
       const half = yesNoFirst(lesson, message, check.question, check.expected);
       if (cmd === "next") out = advance(lesson, `Okay. The answer is: ${bare(check.expected)}.`);
       else if (cmd === "repeat") out = repeatStep(lesson);
+      else if (cmd === "example" && wantsNewExamples(message)) return moreExamples(lesson, message);
       else if (cmd === "example") out = exampleFor(lesson);
       else if (cmd === "hint") out = hintFor(lesson);
       else if (isDontKnow(message)) out = afterCheck(lesson, "INCORRECT");
@@ -446,6 +471,13 @@ export async function textLessonTurn(
       }
       break;
     }
+    case "ready":
+      if (choice === "next") out = advance(lesson, "Great, let's go on.");
+      else if (choice === "more") return moreExamples(lesson, message);
+      else if (choice === "repeat") out = repeatStep(lesson);
+      else if (choice === "unclear") out = readyAgain(lesson);
+      else return resumeFrom(lesson); // a question or remark of its own: answered, then asked again
+      break;
     case "explain_back": {
       const pts = lesson.plan.explain_back.points;
       if (cmd === "next" || isDontKnow(message)) out = afterExplainBack(lesson, pts, 0);

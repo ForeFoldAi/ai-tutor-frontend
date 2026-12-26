@@ -1214,7 +1214,7 @@ export default function AITutorPage() {
           updatedConversation.messages.filter((m) => m.id !== assistantMessage.id),
         );
         const streamed = await streamChapterChatMessage(
-          trimmed || "Please help me with this image.",
+          (lessonTurn?.kind === "resume" && lessonTurn.ask) || trimmed || "Please help me with this image.",
           chapterCtx,
           {
             onToken: (chunk) => {
