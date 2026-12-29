@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import type { LessonBuild } from "@/types/voice";
 import { startLessonBuild, type LessonBuildHandle } from "./lesson-build";
-import { scopeBody, textLessonTurn, WHICH_TOPIC_PROMPT, type PostJson, type TextLesson } from "./text-lesson";
+import { scopeBody, textLessonTurn, type PostJson, type TextLesson } from "./text-lesson";
 
 mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
 const pass = async (ms: number) => {
@@ -139,7 +139,7 @@ const text = (r: Awaited<ReturnType<typeof textLessonTurn>>) => (r?.kind === "re
 {
   const { say } = chat(lesson);
   assert.equal(await say("Can you list out the topics?"), null);
-  assert.equal(text(await say("okay")), WHICH_TOPIC_PROMPT);
+  assert.equal(await say("okay"), null); // the chat answers
 }
 mock.timers.reset();
 console.log("lesson-build: all checks passed");

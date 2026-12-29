@@ -28,6 +28,8 @@ import {
   isStepRequest,
   isTopicRequest,
   isChapterSummaryRequest,
+  isSmallTalk,
+  isLessonSmallTalk,
   isExplicitTopicRequest,
   studentWords,
   stepChoice,
@@ -241,7 +243,7 @@ export function isTopicsListRequest(message: string): boolean {
   return TOPICS_LIST_RE.test(studentWords(message).trim());
 }
 
-/** Asked when lesson mode cannot tell which topic a message is about; "3" then picks topic 3. */
+/** Asked when the topic named is not in this chapter ("start topic 50"); "3" then picks topic 3. */
 export const WHICH_TOPIC_PROMPT =
   "I couldn't match that to a topic in this chapter. Which topic should we start with? Say a topic number (like **topic 1**) or its name.";
 
@@ -357,6 +359,8 @@ export async function textLessonTurn(
   // "list the topics" / "summarize this chapter": the chat answers about the whole chapter.
   if ((isTopicsListRequest(message) || isChapterSummaryRequest(message)) && !isExplicitTopicRequest(message))
     return active && lesson ? resumeFrom(lesson) : null;
+  // "can you hear me?" / "how are you": the chat answers, and an open lesson question is asked again.
+  if (active && lesson ? isLessonSmallTalk(lesson, message) : isSmallTalk(message)) return active && lesson ? resumeFrom(lesson) : null;
   // "Next step or more examples?" was asked: read the reply before anything else can claim it.
   const choice = active && lesson?.phase === "ready" ? stepChoice(message) : null;
   if (!choice && isTopicRequest(message) && !(active && isStepRequest(message))) {
@@ -393,7 +397,8 @@ export async function textLessonTurn(
       signal,
     );
     if (resolved) return open(resolved);
-    if (waiting) return null;
+    // No topic of this chapter teaches it ("who is the prime minister?"): the chat answers it.
+    if (waiting || !isExplicitTopicRequest(message)) return null;
     return { kind: "reply", text: WHICH_TOPIC_PROMPT, images: [], lesson: lesson ?? null, card: null };
   }
   if (!active || !lesson) return null;
