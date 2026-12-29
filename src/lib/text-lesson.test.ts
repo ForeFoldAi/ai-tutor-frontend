@@ -278,8 +278,16 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   if (opened?.kind !== "reply") throw new Error("lesson mode should open a lesson");
   assert.match(opened.text, /Let's learn topic 4, What Leads to Urbanisation/);
   assert.equal(calls[0].body.match_content, true);
-  // No topic matches: ask which topic, and "2" then picks topic 2.
-  const unsure = await textLessonTurn("tell me a joke", null, scope, { post, mode: "lesson" });
+  // Ordinary talk and questions no topic teaches: the chat answers them (screenshot 2026-12-29).
+  calls.length = 0;
+  assert.equal(await textLessonTurn("can you hear me?", null, scope, { post, mode: "lesson" }), null);
+  assert.equal(calls.length, 0); // not even looked up as a topic
+  assert.equal(await textLessonTurn("who is the prime minister of india?", null, scope, { post, mode: "lesson" }), null);
+  // Mid-lesson it is answered and the open question comes back; nothing is marked wrong.
+  const chat = await textLessonTurn("can u hear me", opened.lesson, scope, { post, mode: "lesson" });
+  assert.ok(chat?.kind === "resume" && /Question 1\?/.test(chat.text));
+  // A topic number this chapter does not have: ask which topic, and "2" then picks topic 2.
+  const unsure = await textLessonTurn("start topic 50", null, scope, { post, mode: "lesson" });
   if (unsure?.kind !== "reply") throw new Error();
   assert.equal(unsure.text, WHICH_TOPIC_PROMPT);
   assert.equal(unsure.lesson, null);
@@ -335,7 +343,7 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
 
 // How students text, and asking about the whole chapter.
 {
-  const { stepChoice, isChapterSummaryRequest, isDontKnow, lessonCommand, startLesson } = await import("./topic-lesson");
+  const { stepChoice, isChapterSummaryRequest, isSmallTalk, isDontKnow, lessonCommand, startLesson } = await import("./topic-lesson");
   const says: [string, string[]][] = [
     ["next", ["next", "nxt", "k nxt", "ok", "okkk", "kk", "s", "yesss", "ya", "yes pls", "next step", "nxt stp plz", "lets go to next step", "move on", "mov to next", "continue", "got it", "understood", "i undrstood", "ok i understood this well now move to the next step please", "no need", "no more examples", "enough examples, next", "i dont need more examples", "no thanks", "skip", "done sir", "what next?", "👍"]],
     ["more", ["more", "1 more", "one more plz", "more examples", "more exmples pls", "need more egs", "i want one more example", "can u give me another example?", "gimme 2 more exampls", "example", "yes more", "next example", "anothr one", "some more examples of square numbers", "didnt understand, give more examples", "practice more"]],
@@ -350,6 +358,11 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
     assert.equal(isChapterSummaryRequest(m), true, m);
   for (const m of ["summarize topic 2", "summarize", "what is urbanisation?", "start topic 4", "explain square numbers", "in short, cities grew"])
     assert.equal(isChapterSummaryRequest(m), false, m);
+  for (const m of ["can you hear me?", "can u hear me", "hello", "hi sir", "hiii", "are you there?", "how are you?", "who are you", "what's your name?", "thx", "thank you so much", "tell me a joke", "i'm bored", "good morning teacher", "am i audible"])
+    assert.equal(isSmallTalk(m), true, m);
+  for (const m of ["what is urbanisation?", "how are you able to find the area?", "hello world is a program", "can you hear sound in space?", "start topic 2", "yes", "Leaves", "who made the constitution?", "tell me the story of Birsa Munda"])
+    assert.equal(isSmallTalk(m), false, m);
+  assert.equal(lessonCommand("bye"), "stop");
   assert.equal(isDontKnow("idk"), true);
   assert.equal(lessonCommand("nxt"), "next");
   const q = "Can you summarize the chapters topics present under this chapter?";
