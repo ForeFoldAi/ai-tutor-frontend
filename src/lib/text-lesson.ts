@@ -61,6 +61,7 @@ import {
   yesNoFirst,
   startLesson,
   stepFigures,
+  taughtText,
   stepSpeech,
   testAnswers,
   testRecallRequest,
@@ -71,6 +72,8 @@ import {
   type LessonOutcome,
   type LessonState,
   type TopicLessonPayload,
+  markWeak,
+  type TeachAgain,
 } from "@/lib/topic-lesson";
 import {
   isWaitingRemark,
@@ -161,9 +164,21 @@ async function fetchLesson(
   return body?.found ? body : null;
 }
 
-async function gradeCheck(post: PostJson, question: string, expected: string, answer: string, signal?: AbortSignal) {
-  const r = await post<{ grade?: string }>("/auth/topic-lesson/grade", { question, expected, answer }, signal);
-  return r?.grade || "UNCERTAIN";
+async function gradeCheck(post: PostJson, question: string, expected: string, answer: string, lesson: string, signal?: AbortSignal) {
+  const r = await post<{ grade?: string; why?: string }>("/auth/topic-lesson/grade", { question, expected, answer, lesson }, signal);
+  return { grade: r?.grade || "UNCERTAIN", why: r?.why || "" };
+}
+
+/** A second wrong answer: the idea taught another way with a new question. Null = give the answer instead. */
+async function teachAgain(post: PostJson, scope: LessonScope, s: LessonState, answer: string, signal?: AbortSignal): Promise<TeachAgain | null> {
+  if (s.attempts !== 1) return null;
+  const check = activeCheck(s);
+  const r = await post<Partial<TeachAgain>>(
+    "/auth/topic-lesson/again",
+    { question: check.question, expected: check.answer, answer, lesson: taughtText(s), class_level: scope.classLevel },
+    signal,
+  );
+  return r?.explain && r.question && r.answer ? { explain: r.explain, question: r.question, answer: r.answer } : null;
 }
 
 async function gradePoints(post: PostJson, question: string, points: string[], answer: string, signal?: AbortSignal) {
@@ -446,7 +461,7 @@ export async function textLessonTurn(
           // The think-first question is the step's check: a right answer now counts.
           const ask = activeCheck(lesson);
           const grade =
-            isBareAck(message) || !ask.answer ? null : await gradeCheck(post, ask.question, ask.answer, message, signal);
+            isBareAck(message) || !ask.answer ? null : (await gradeCheck(post, ask.question, ask.answer, message, taughtText(lesson), signal)).grade;
           out = grade === "CORRECT" ? afterAskFirstCorrect(lesson) : afterAskFirst(lesson, openLead(message));
         }
         break;
@@ -454,24 +469,25 @@ export async function textLessonTurn(
       const check = currentCheck(lesson);
       if (!check) break;
       const half = yesNoFirst(lesson, message, check.question, check.expected);
-      if (cmd === "next") out = advance(lesson, `Okay. The answer is: ${bare(check.expected)}.`);
+      if (cmd === "next") out = advance(markWeak(lesson), `Okay. The answer is: ${bare(check.expected)}.`);
       else if (cmd === "repeat") out = repeatStep(lesson);
       else if (cmd === "example" && wantsNewExamples(message)) return moreExamples(lesson, message);
       else if (cmd === "example") out = exampleFor(lesson);
       else if (cmd === "hint") out = hintFor(lesson);
-      else if (isDontKnow(message)) out = afterCheck(lesson, "INCORRECT");
+      else if (isDontKnow(message)) out = afterCheck(lesson, "INCORRECT", undefined, { again: await teachAgain(post, scope, lesson, "", signal) });
       else if (half && half !== "WRONG") out = half;
       else if (!half && isEmptyReply(message, check.question)) out = askAgain(lesson);
       else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
       else {
-        const grade = half
-          ? "INCORRECT"
-          : await gradeCheck(post, check.question, check.expected, withSaid(lesson, message, check.question), signal);
+        const { grade, why } = half
+          ? { grade: "INCORRECT", why: "" }
+          : await gradeCheck(post, check.question, check.expected, withSaid(lesson, message, check.question), taughtText(lesson), signal);
         if (grade === "NOT_AN_ANSWER") return resumeFrom(lesson);
         out = afterCheck(
           lesson,
-          grade === "CORRECT" || grade === "INCORRECT" ? grade : "PARTIALLY_CORRECT",
+          grade === "CORRECT" || grade === "INCORRECT" || grade === "PARTIALLY_CORRECT" ? grade : "UNCERTAIN",
           message,
+          { why, again: grade === "INCORRECT" ? await teachAgain(post, scope, lesson, message, signal) : null },
         );
       }
       break;
@@ -505,7 +521,13 @@ export async function textLessonTurn(
       else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
       else if (half) out = half === "WRONG" ? afterExam(lesson, q.answer_points, 0) : half;
       else if (isEmptyReply(message, q.question)) out = askAgain(lesson);
-      else {
+      else if (q.step !== undefined) {
+        // A weak step asked again: checked against what that step taught, like the first time.
+        const { grade, why } = await gradeCheck(post, q.question, q.answer_points[0], withSaid(lesson, message, q.question), taughtText({ ...lesson, step: q.step }), signal);
+        if (grade === "NOT_AN_ANSWER") return resumeFrom(lesson);
+        const right = grade === "CORRECT" || grade === "PARTIALLY_CORRECT";
+        out = afterExam(lesson, grade === "CORRECT" ? [] : q.answer_points, right ? 1 : 0, { why, reveal: grade === "UNCERTAIN", unchecked: grade === "UNCERTAIN" });
+      } else {
         const g = await gradePoints(post, q.question, q.answer_points, withSaid(lesson, message, q.question), signal);
         if (g.notAnswer) return resumeFrom(lesson);
         out = afterExam(lesson, g.missed, g.covered.length);

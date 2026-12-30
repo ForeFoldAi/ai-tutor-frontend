@@ -70,7 +70,7 @@ assert.match(listed.text, /Teaching steps/);
 grade = "INCORRECT";
 r = await textLessonTurn("something wrong", lesson, scope, { post });
 if (r?.kind !== "reply") throw new Error();
-assert.match(r.text, /Not quite\. Let me explain it another way\.\n\nSimpler 1\./);
+assert.match(r.text, /Not quite\. You said "something wrong", but that's not it\. Let me explain it another way\.\n\nSimpler 1\./);
 lesson = r.lesson;
 grade = "CORRECT";
 r = await textLessonTurn("Answer 1", lesson, scope, { post });
@@ -409,6 +409,37 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.equal(out?.kind === "reply" && /^Full marks/.test(out.text), true);
 }
 
+// Two wrong answers: the reason, then another way in with a new question; nothing available = the answer.
+{
+  const st = { title: "S1", pages: [], explain: "E.", example: "", connect: "", figures: [], key_points: [], key_terms: [], misconception: "", reteach: "R.", check: { type: "recall", question: "Why does it grow?", answer: "Work" } };
+  const full = { found: true, topic_index: 0, topic_title: "T", total_topics: 1, next_topic_title: "", figures: {}, plan: { hook: "", steps: [st], explain_back: { prompt: "P", points: ["a"] }, summary: [], exam_questions: [] } };
+  const { startLesson } = await import("./topic-lesson");
+  const sc = { board: "", classLevel: "CLASS_8", subject: "", chapterIds: ["1"], chapterNames: [] };
+  for (const have of [true, false]) {
+    const paths: string[] = [];
+    let grade = "INCORRECT";
+    const post = (async (path: string) => {
+      paths.push(path);
+      if (path.endsWith("/again")) return have ? { explain: "Smaller case.", question: "New one?", answer: "Jobs" } : {};
+      return path.endsWith("/grade") ? { grade, why: "You named a building." } : {};
+    }) as never;
+    const begin = startLesson(full as never, "text")!;
+    const one = await textLessonTurn("tall towers", begin, sc, { post });
+    assert.ok(one?.kind === "reply" && /You named a building\./.test(one.text), one?.kind);
+    assert.ok(!paths.some((p) => p.endsWith("/again"))); // only after a second miss
+    const two = await textLessonTurn("big roads", one.lesson, sc, { post });
+    assert.ok(two?.kind === "reply");
+    if (!have) {
+      assert.match(two.text, /The answer is: Work\./);
+      continue;
+    }
+    assert.match(two.text, /Smaller case\.[\s\S]*New one\?/);
+    grade = "CORRECT";
+    const three = await textLessonTurn("people find jobs", two.lesson, sc, { post });
+    assert.deepEqual([three?.lesson?.phase, three?.lesson?.weak], ["ready", [0]]);
+  }
+}
+
 console.log("text-lesson: all checks passed");
 
 // "Yes" to "Is 6x + 4 always even? Why?": only "Why?" is asked next, and both halves are graded together.
@@ -449,4 +480,22 @@ console.log("text-lesson: all checks passed");
   const anew = await textLessonTurn("start topic 1 from the beginning", go.lesson, sc, { post, mode: "lesson", place });
   assert.ok(anew?.kind === "reply" && /I'll teach it in 10 teaching steps/.test(anew.text));
   assert.equal(await textLessonTurn("1+2-3-4", null, sc, { post, mode: "lesson" }), null);
+}
+
+// A step in its clear wording: new word, idea, one case to the end, then the question.
+{
+  const { startLesson, stepSpeech, afterCheck, taughtText } = await import("./topic-lesson");
+  const base = plan.plan.steps[0];
+  const step = { ...base, clear: true, move: "socratic", explain: "Every locker starts closed.", example: "Follow locker 4. Person 2 closes it.",
+    key_terms: [{ term: "toggle", meaning: "change open to closed" }], check: { ...base.check, question: "Is locker 4 open, and why?", answer: "Closed, because Person 2 closed it." } };
+  const s = startLesson({ ...plan, plan: { ...plan.plan, hook: "", steps: [step] } } as never, "text")!;
+  const said = stepSpeech(s);
+  const order = ["**toggle** means", "Every locker starts closed.", "**Let's follow one example:** Follow locker 4.", "**Your turn:** Is locker 4 open"].map((x) => said.indexOf(x));
+  assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), said);
+  assert.match(taughtText(s), /Person 2 closes it/);
+  // Not checked (AI busy): the answer is given, nothing is called right and no marks move.
+  const out = afterCheck(s, "UNCERTAIN", "Person 2 opens all lockers");
+  assert.match(out.say, /^Let's check it together\. The answer is: Closed, because Person 2 closed it\./);
+  assert.ok(!/right track|Correct|exactly right/.test(out.say));
+  assert.equal(out.state!.asked, s.asked);
 }
