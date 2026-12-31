@@ -63,9 +63,11 @@ export async function streamStudentAssistantMessage(
   agentMode: AskAiTutorMode = "free",
   imageIds?: string[],
   webSearch = false,
+  signal?: AbortSignal,
 ): Promise<void> {
   const res = await authFetch("/auth/student/assistant/chat/stream", {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       query,
@@ -87,6 +89,7 @@ export async function streamStudentAssistantMessage(
 
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -103,6 +106,7 @@ export async function streamStudentAssistantMessage(
           sources?: WebSource[];
           images?: WebImage[];
         };
+        if (evt.type === "done") finished = true;
         if (evt.type === "token" && evt.content) handlers.onToken(evt.content);
         if (evt.type === "sources" && Array.isArray(evt.sources)) {
           // Only real web links reach the page.
@@ -120,4 +124,5 @@ export async function streamStudentAssistantMessage(
       }
     }
   }
+  if (!finished) throw new Error("stream ended early");
 }

@@ -202,6 +202,7 @@ function AskAiTutorChat({
   const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const voiceEndRef = useRef<() => void>(() => undefined);
   /** Object URL waiting to attach to the next voice user transcript line. */
   const pendingVoiceImageRef = useRef<string | undefined>(undefined);
@@ -261,6 +262,7 @@ function AskAiTutorChat({
   useEffect(() => {
     return () => {
       voiceEndRef.current();
+      streamAbortRef.current?.abort();
     };
   }, []);
 
@@ -376,6 +378,8 @@ function AskAiTutorChat({
     setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
     setLoading(true);
     setStreaming(true);
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     try {
       await streamStudentAssistantMessage(
@@ -399,10 +403,14 @@ function AskAiTutorChat({
         mode,
         imageIds.length ? imageIds : undefined,
         webSearch,
+        controller.signal,
       );
     } catch (e) {
-      setError(studentFriendlyError(e, "Something went wrong. Please try again."));
-      setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+      if (!controller.signal.aborted) {
+        setError(studentFriendlyError(e, "Something went wrong. Please try again."));
+      }
+      // Keep whatever was already written; only an empty bubble goes.
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.content.trim()));
     } finally {
       setLoading(false);
       setStreaming(false);
@@ -646,6 +654,18 @@ function AskAiTutorChat({
               <MicOff className="h-4 w-4" />
             )}
           </Button>
+          {streaming ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              aria-label="Stop answering"
+              onClick={() => streamAbortRef.current?.abort()}
+            >
+              <Square className="h-4 w-4" />
+            </Button>
+          ) : (
           <Button
             type="submit"
             size="icon"
@@ -663,6 +683,7 @@ function AskAiTutorChat({
               <Send className="h-4 w-4" />
             )}
           </Button>
+          )}
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
           <Button

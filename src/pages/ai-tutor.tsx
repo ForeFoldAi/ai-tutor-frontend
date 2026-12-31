@@ -357,6 +357,8 @@ type AnswerMeta = {
   llm_failed?: boolean;
   topic_tag?: TopicPointerApi | null;
   checked?: boolean;
+  /** The answer stopped before its end (length limit, or the connection dropped). */
+  truncated?: boolean;
 };
 
 /** Resolve a lesson-step interactive (lab / math visual) without a free-form chat turn. */
@@ -451,6 +453,7 @@ async function streamChapterChatMessage(
   const decoder = new TextDecoder();
   let buffer = "";
   let full = "";
+  let finished = false;
 
   const parseLine = (trimmed: string) => {
     if (!trimmed) return;
@@ -492,6 +495,7 @@ async function streamChapterChatMessage(
     } else if (evt.type === "status" && evt.stage) {
       handlers.onStatus?.(evt.stage);
     } else if (evt.type === "done") {
+      finished = true;
       handlers.onDone?.(
         {
           quiz_state: evt.quiz_state ?? null,
@@ -503,6 +507,7 @@ async function streamChapterChatMessage(
           sources: Array.isArray(evt.sources) ? evt.sources : undefined,
           grounded: typeof evt.grounded === "boolean" ? evt.grounded : undefined,
           llm_failed: evt.llm_failed === true,
+          truncated: evt.truncated === true,
           topic_tag: evt.topic_tag && typeof evt.topic_tag === "object" ? evt.topic_tag : undefined,
           checked:
             evt.math_engine_solved === true ||
@@ -533,6 +538,8 @@ async function streamChapterChatMessage(
   if (buffer.trim()) {
     parseLine(buffer.trim());
   }
+  // The server always ends with "done": without it the connection dropped mid-answer.
+  if (!finished && !signal?.aborted) throw new Error("stream ended early");
 
   return full;
 }
@@ -1120,6 +1127,14 @@ export default function AITutorPage() {
     };
     setActiveConversation(conversationWithAssistant);
 
+    // The answer belongs to this chat and this message, whichever chat is open when it arrives.
+    const patchReply = (change: (last: Message) => Partial<Message>) =>
+      setActiveConversation((prev) => {
+        const last = prev?.messages[prev.messages.length - 1];
+        if (!prev || !last || prev.id !== conversation!.id || last.id !== assistantMessage.id) return prev;
+        return { ...prev, messages: [...prev.messages.slice(0, -1), { ...last, ...change(last) }] };
+      });
+
     const streamController = new AbortController();
     chatStreamAbortRef.current = streamController;
     try {
@@ -1137,19 +1152,12 @@ export default function AITutorPage() {
         lesson?: MathLesson | null,
         experiment?: ScienceExperiment | null,
       ) => {
-        setActiveConversation((prev) => {
-          if (!prev) return prev;
-          const messages = [...prev.messages];
-          const last = messages[messages.length - 1];
-          messages[messages.length - 1] = {
-            ...last,
-            content,
-            relatedImages: images ?? last.relatedImages,
-            mathLesson: lesson !== undefined ? lesson : last.mathLesson,
-            scienceExperiment: experiment !== undefined ? experiment : last.scienceExperiment,
-          };
-          return { ...prev, messages };
-        });
+        patchReply((last) => ({
+          content,
+          relatedImages: images ?? last.relatedImages,
+          mathLesson: lesson !== undefined ? lesson : last.mathLesson,
+          scienceExperiment: experiment !== undefined ? experiment : last.scienceExperiment,
+        }));
       };
 
       // Topic lesson mode: "start topic 4" / "next topic" / "Explain <topic title>" teaches the
@@ -1189,12 +1197,7 @@ export default function AITutorPage() {
             ? lessonTurn.card
             : undefined;
       if (messageLessonCard) {
-        setActiveConversation((prev) => {
-          if (!prev) return prev;
-          const messages = [...prev.messages];
-          messages[messages.length - 1] = { ...messages[messages.length - 1], lessonCard: messageLessonCard };
-          return { ...prev, messages };
-        });
+        patchReply(() => ({ lessonCard: messageLessonCard }));
       }
 
       if (lessonTurn?.kind === "reply") {
@@ -1211,7 +1214,8 @@ export default function AITutorPage() {
         patchAssistant(fullContent, relatedImages, mathLesson, scienceExperiment);
       } else if (chapterCtx) {
         const history = buildConversationHistory(
-          updatedConversation.messages.filter((m) => m.id !== assistantMessage.id),
+          // The question itself is sent as `query`; repeating it here asked the tutor twice.
+          updatedConversation.messages.filter((m) => m.id !== userMessage.id),
         );
         const streamed = await streamChapterChatMessage(
           (lessonTurn?.kind === "resume" && lessonTurn.ask) || trimmed || "Please help me with this image.",
@@ -1248,29 +1252,22 @@ export default function AITutorPage() {
             onStatus: (stage) => setStreamStatus(STREAM_STATUS_TEXT[stage] ?? null),
             onDone: (state, more, meta) => {
               answerMeta = meta;
-              setActiveConversation((prev) => {
-                if (!prev) return prev;
-                const messages = [...prev.messages];
-                const last = messages[messages.length - 1];
-                messages[messages.length - 1] = {
-                  ...last,
-                  sources: meta.sources,
-                  grounded: meta.grounded,
-                  isError: meta.llm_failed || undefined,
-                  topicTag: meta.topic_tag ?? undefined,
-                };
-                return { ...prev, messages };
-              });
+              patchReply(() => ({
+                sources: meta.sources,
+                grounded: meta.grounded,
+                isError: meta.llm_failed || undefined,
+                topicTag: meta.topic_tag ?? undefined,
+              }));
+              if (meta.truncated) {
+                toast({
+                  title: "This answer was cut short",
+                  description: "Ask again, or ask about one part at a time to get the rest.",
+                });
+              }
               continuePart = more.overview_next_part ?? undefined;
               continueParts = more.overview_parts ?? undefined;
               if (continuePart) {
-                setActiveConversation((prev) => {
-                  if (!prev) return prev;
-                  const messages = [...prev.messages];
-                  const last = messages[messages.length - 1];
-                  messages[messages.length - 1] = { ...last, continuePart, continueParts };
-                  return { ...prev, messages };
-                });
+                patchReply(() => ({ continuePart, continueParts }));
               }
               const prev = tutorTurnStateRef.current[conversation!.id] ?? {};
               tutorTurnStateRef.current[conversation!.id] = {
@@ -1351,6 +1348,12 @@ export default function AITutorPage() {
             lessonCard: messageLessonCard,
           },
         ];
+        // Left this chat and came back while the answer was being written: show it now.
+        setActiveConversation((prev) =>
+          prev?.id === conversation!.id && prev.messages.length < finalMessages.length
+            ? { ...prev, messages: finalMessages }
+            : prev,
+        );
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
           threadId: conversation.id,
           activeThreadId: conversation.id,
@@ -1365,17 +1368,14 @@ export default function AITutorPage() {
     } catch (error) {
       const stopped = streamController.signal.aborted;
       if (!stopped) console.error("Chat error:", error);
-      setActiveConversation((prev) => {
-        if (!prev) return prev;
-        const messages = [...prev.messages];
-        const last = messages[messages.length - 1];
-        messages[messages.length - 1] = {
-          ...last,
-          // Stop keeps the partial answer; only a real failure replaces it.
-          content: stopped ? last.content.trim() || STOPPED_TEXT : knownStudentMessage(error) ?? MSG.tutorError,
-          isError: stopped ? !last.content.trim() : true,
+      patchReply((last) => {
+        // Whatever was already written stays; the student was reading it.
+        const partial = last.content.trim();
+        const problem = stopped ? STOPPED_TEXT : (knownStudentMessage(error) ?? MSG.tutorError);
+        return {
+          content: !partial ? problem : stopped ? partial : `${partial}\n\n*${problem}*`,
+          isError: !stopped || !partial,
         };
-        return { ...prev, messages };
       });
     } finally {
       if (chatStreamAbortRef.current === streamController) chatStreamAbortRef.current = null;

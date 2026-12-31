@@ -181,6 +181,10 @@ export function useVoiceTutor(opts: {
   mutedRef.current = muted;
   tokenRef.current = opts.token;
 
+  const openSocketRef = useRef<() => void>(() => undefined);
+  /** The server hears the student speaking right now. */
+  const hearingRef = useRef(false);
+
   const pushFreshToken = useCallback(async (): Promise<string | null> => {
     const fresh = await refreshAccessToken();
     if (fresh) {
@@ -435,6 +439,7 @@ export function useVoiceTutor(opts: {
         }
         return;
       }
+      hearingRef.current = type === "student_started_speaking" || (hearingRef.current && type !== "student_stopped_speaking" && type !== "ai_interrupted");
       if (type === "student_started_speaking") {
         setState("PROCESSING");
         stateRef.current = "PROCESSING";
@@ -558,6 +563,15 @@ export function useVoiceTutor(opts: {
           setHint(String(msg.message || MSG.voiceError));
           return;
         }
+        // The server no longer has this call (restart, or away too long): carry on with a new one.
+        if (msg.code === "session_gone" && sessionIdRef.current) {
+          sessionIdRef.current = "";
+          resumeOnOpenRef.current = false;
+          setState("CONNECTING");
+          setHint("Reconnecting to your tutor…");
+          openSocketRef.current();
+          return;
+        }
         setError(String(msg.message || MSG.voiceError));
         setState("ERROR");
       }
@@ -576,8 +590,6 @@ export function useVoiceTutor(opts: {
     },
     [clearDrain, clearTimers, failConnect, markAudioReady, playback, pushFreshToken, startCapture, toListening],
   );
-
-  const openSocketRef = useRef<() => void>(() => undefined);
 
   openSocketRef.current = () => {
     const token = tokenRef.current;
@@ -748,7 +760,9 @@ export function useVoiceTutor(opts: {
       const st = stateRef.current;
       const since = Date.now() - enteredAt;
       // 45 s is past the server's own worst case (RAG timeout + one Edge retry), which answers with a spoken fallback.
-      if ((st === "PROCESSING" || st === "THINKING") && since > 45_000) {
+      // A student still talking is not a stuck turn.
+      const limit = hearingRef.current ? 120_000 : 45_000;
+      if ((st === "PROCESSING" || st === "THINKING") && since > limit) {
         sockRef.current?.send({ type: "interrupt", sessionId: sessionIdRef.current });
         // setState alone leaves stateRef on the old turn, so the mic stays gated
         // and the Interrupt button hides when React bails out of a no-op update.
