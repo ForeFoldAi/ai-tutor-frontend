@@ -133,6 +133,8 @@ export function useVoiceTutor(opts: {
   /** Loudest mic frame since the speech check last answered: it can cover several frames at once. */
   const uncheckedRmsRef = useRef(0);
   const loudFramesRef = useRef(0);
+  /** Frames of speech (~0.25 s each) a slow connection made us drop since the last notice. */
+  const lostFramesRef = useRef(0);
   const agentModeRef = useRef(opts.agentMode);
   const historyRef = useRef(opts.conversationHistory);
   const scopeRef = useRef(opts.scope);
@@ -334,7 +336,16 @@ export function useVoiceTutor(opts: {
           const blockUplink = tutorAudible || Date.now() < listenMuteUntilRef.current;
           const pkt = packPcm(i16, sampleRateRef.current, false);
           if (!blockUplink) {
-            sockRef.current?.sendBinary(pkt);
+            const sent = sockRef.current?.sendBinary(pkt);
+            // Losing speech silently looks like the tutor ignoring the student. While reconnecting,
+            // the screen already says so.
+            if (sent === false && rms > FALLBACK_MIN_RMS && stateRef.current !== "CONNECTING") {
+              if (++lostFramesRef.current >= 2) {
+                lostFramesRef.current = 0;
+                setPoorNetwork(true);
+                setHint("Your connection is weak and I missed some words. Please say that again.");
+              }
+            }
             if (heldPcmRef.current.length) heldPcmRef.current = [];
           } else {
             // The words that triggered a barge-in, including the confirmation delay.
@@ -597,7 +608,6 @@ export function useVoiceTutor(opts: {
     if (!scopeRef.current && !agentModeRef.current) return;
     sockRef.current?.close();
     sockRef.current = connectVoiceEvents(
-      token,
       (msg) => void handleEvent(msg),
       () => {
         if (userEndedRef.current || endedRef.current) return;
