@@ -525,7 +525,8 @@ export function useVoiceTutor(opts: {
       }
       if (type === "ai_started_speaking") {
         clearDrain();
-        playback.stop();
+        // "Okay, let me see…" may have a last word to go; the answer queues right behind it.
+        if (playback.remainingMs() > 600) playback.stop();
         bargeGateRef.current.reset();
         loudFramesRef.current = 0;
         setState("SPEAKING");
@@ -581,6 +582,11 @@ export function useVoiceTutor(opts: {
           setState("CONNECTING");
           setHint("Reconnecting to your tutor…");
           openSocketRef.current();
+          return;
+        }
+        // Refused before the call began: the server closes next, and "connection lost" would hide why.
+        if (!sessionIdRef.current) {
+          failConnect(String(msg.message || MSG.voiceError));
           return;
         }
         setError(String(msg.message || MSG.voiceError));

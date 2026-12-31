@@ -5,7 +5,7 @@
  */
 const N = String.raw`-?\d+(?:[.,]\d+)?`;
 const OPS: Array<[RegExp, string]> = [
-  [new RegExp(String.raw`(${N})\s+(?:multiplied\s+by|times)\s+(?=${N}(?!\s*(?:times|o'?clock)\b))`, "gi"), "$1 × "],
+  [new RegExp(String.raw`(${N})\s+(?:multiplied\s+by|times)\s+(?=${N}(?!\s*o'?clock\b|\s*times\b(?!\s+\d)))`, "gi"), "$1 × "],
   [new RegExp(String.raw`(${N})\s+divided\s+by\s+(?=${N})`, "gi"), "$1 ÷ "],
   [new RegExp(String.raw`(${N})\s+plus\s+(?=${N})`, "gi"), "$1 + "],
   [new RegExp(String.raw`(${N})\s+minus\s+(?=${N})`, "gi"), "$1 − "],
