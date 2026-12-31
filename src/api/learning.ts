@@ -150,6 +150,9 @@ export interface TutorChatExtrasApi {
   rating?: "up" | "down";
   /** Topic lesson progress shown under this answer (lib/topic-lesson.ts LessonCard). */
   lesson_card?: unknown;
+  /** Ask AI Tutor web search results. */
+  web_images?: unknown[];
+  web_sources?: unknown[];
 }
 
 /** Thumbs up / down on one tutor answer; thumbs-down answers are reviewed and added to the test set. */

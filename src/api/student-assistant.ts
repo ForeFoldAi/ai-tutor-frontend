@@ -1,4 +1,5 @@
 import { apiFetch, authFetch } from "@/api";
+import type { TutorChatMessageApi } from "@/api/learning";
 import type { AskAiTutorMode } from "@/lib/ask-ai-tutor-store";
 
 export interface ConversationTurn {
@@ -36,6 +37,21 @@ export async function sendStudentAssistantMessage(
       agent_mode: agentMode,
     }),
   });
+}
+
+const historyUrl = (mode: AskAiTutorMode) => `/auth/student/assistant/history?agent_mode=${encodeURIComponent(mode)}`;
+
+export async function getAssistantHistory(mode: AskAiTutorMode): Promise<TutorChatMessageApi[]> {
+  return (await apiFetch<{ messages: TutorChatMessageApi[] }>(historyUrl(mode))).messages;
+}
+
+/** Adds to what is saved; never removes messages another tab wrote. */
+export async function saveAssistantHistory(mode: AskAiTutorMode, messages: TutorChatMessageApi[]): Promise<void> {
+  await apiFetch(historyUrl(mode), { method: "PUT", body: JSON.stringify({ messages }) });
+}
+
+export async function clearAssistantHistory(mode: AskAiTutorMode): Promise<boolean> {
+  return (await apiFetch<{ saved: boolean }>(historyUrl(mode), { method: "DELETE" })).saved;
 }
 
 /** A live web result the answer used (free mode, time-sensitive questions). */

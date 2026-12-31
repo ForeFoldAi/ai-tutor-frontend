@@ -25,13 +25,17 @@ import {
   Send,
   Sparkles,
   Square,
+  Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/lib/auth-store";
 import { useAskAiTutorStore, type AskAiTutorMode } from "@/lib/ask-ai-tutor-store";
 import { AiTutorButtonIcon } from "@/components/ai-tutor-button-icon";
 import {
+  clearAssistantHistory,
+  getAssistantHistory,
   getStudentAssistantSuggestions,
+  saveAssistantHistory,
   streamStudentAssistantMessage,
   type WebImage,
   type WebSource,
@@ -53,6 +57,7 @@ interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  createdAt?: string;
   imagePreviewUrl?: string;
   /** Safe-search web images when the student asked for a picture/map. */
   webImages?: WebImage[];
@@ -198,6 +203,11 @@ function AskAiTutorChat({
   const [bootLoading, setBootLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [webSearch, setWebSearch] = useState(false);
+  /** Voice turn numbers start again with every call. */
+  const voiceCallRef = useRef(Date.now());
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
+  const savedRef = useRef("");
   const tutorImage = useTutorImageAttach();
   const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -237,8 +247,21 @@ function AskAiTutorChat({
     setBootLoading(true);
     (async () => {
       try {
-        const data = await getStudentAssistantSuggestions(mode);
+        const [data, saved] = await Promise.all([
+          getStudentAssistantSuggestions(mode),
+          getAssistantHistory(mode).catch(() => []),
+        ]);
         if (cancelled) return;
+        setMessages(
+          saved.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.created_at ?? undefined,
+            webImages: m.extras?.web_images as WebImage[] | undefined,
+            webSources: m.extras?.web_sources as WebSource[] | undefined,
+          })),
+        );
         setSuggestedPrompts(
           (data.suggested_prompts.length
             ? data.suggested_prompts
@@ -259,18 +282,64 @@ function AskAiTutorChat({
     };
   }, [mode]);
 
+  const saveChat = useCallback(() => {
+    const rows = messagesRef.current
+      .filter((m) => m.content.trim())
+      .slice(-200)
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        created_at: m.createdAt ?? null,
+        extras: m.webImages || m.webSources ? { web_images: m.webImages, web_sources: m.webSources } : null,
+      }));
+    const key = JSON.stringify(rows);
+    if (!rows.length || key === savedRef.current) return;
+    savedRef.current = key;
+    void saveAssistantHistory(mode, rows).catch(() => {
+      savedRef.current = ""; // tried again with the next message
+    });
+  }, [mode]);
+
+  // Saved once the answer (typed or spoken) has stopped growing, and when the window closes.
+  useEffect(() => {
+    if (streaming || bootLoading) return;
+    const t = window.setTimeout(saveChat, 1000);
+    return () => window.clearTimeout(t);
+  }, [messages, streaming, bootLoading, saveChat]);
+
+  const clearChat = async () => {
+    if (!window.confirm("Delete this whole chat? You cannot get it back.")) return;
+    try {
+      if (!(await clearAssistantHistory(mode))) throw new Error("not saved");
+      savedRef.current = "";
+      setMessages([]);
+      setActiveLab(null);
+      setError(null);
+    } catch {
+      setError("Could not delete the chat. Please try again.");
+    }
+  };
+
   useEffect(() => {
     return () => {
+      saveChat();
       voiceEndRef.current();
       streamAbortRef.current?.abort();
     };
-  }, []);
+  }, [saveChat]);
 
   // Merge voice transcript lines into the shared message list (including
   // in-progress assistant text so it appears while the tutor is speaking).
   useEffect(() => {
+    if (!voice.transcript.length) {
+      voiceCallRef.current = Date.now(); // what earlier calls said stays in the chat
+      return;
+    }
+    const call = `v-${voiceCallRef.current}-`;
     setMessages((prev) => {
-      const kept = prev.filter((m) => !m.id.startsWith("v-"));
+      const kept = prev.filter((m) => !m.id.startsWith(call));
+      const times = new Map(prev.map((m) => [m.id, m.createdAt]));
       const voiceMsgs: Message[] = [];
       for (const line of voice.transcript) {
         if (!line.text && !(line.role === "user" && (line.userImageUrl || voiceImageByTurnRef.current.has(line.turnId)))) {
@@ -289,8 +358,10 @@ function AskAiTutorChat({
           }
           imagePreviewUrl = voiceImageByTurnRef.current.get(line.turnId);
         }
+        const id = `${call}${line.role === "user" ? "u" : "a"}-${line.turnId}`;
         voiceMsgs.push({
-          id: `v-${line.role === "user" ? "u" : "a"}-${line.turnId}`,
+          id,
+          createdAt: times.get(id) ?? new Date().toISOString(),
           role: line.role,
           content: line.text,
           imagePreviewUrl,
@@ -372,10 +443,11 @@ function AskAiTutorChat({
       id: `u-${Date.now()}`,
       role: "user",
       content: query || "Please help me with this image.",
+      createdAt: new Date().toISOString(),
       imagePreviewUrl: preview,
     };
     const assistantId = `a-${Date.now()}`;
-    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
+    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "", createdAt: new Date().toISOString() }]);
     setLoading(true);
     setStreaming(true);
     const controller = new AbortController();
@@ -704,6 +776,18 @@ function AskAiTutorChat({
             <Globe className="h-3.5 w-3.5" />
             Web search
           </Button>
+          {messages.length && !voiceLive && !streaming ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1.5 text-xs text-muted-foreground"
+              onClick={() => void clearChat()}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear chat
+            </Button>
+          ) : null}
           {mode === "free" ? (
             <Button
               type="button"

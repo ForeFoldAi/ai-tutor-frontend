@@ -551,6 +551,7 @@ NON_ANSWER_TEXTS.add(MSG.tutorError);
 const STREAM_STATUS_TEXT: Record<string, string> = {
   searching: "Looking in your chapter…",
   thinking: "Writing your answer…",
+  checking: "Checking the working…",
   waiting: "Lots of students are asking right now — you're next…",
 };
 
