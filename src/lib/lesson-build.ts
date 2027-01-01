@@ -1,14 +1,14 @@
 /**
  * Typed AI Tutor: a picked lesson that is not ready yet is built in the background, with progress
- * on screen, and starts by itself. AI Voice does the same on its server (ai-tutor-backend-voice
- * tutor/lesson-wait.ts + voice.service.ts waitForLesson): keep the wording and rules alike.
+ * on screen; the chat teaches the topic meanwhile, and the card then offers the lesson. AI Voice does the same on its server (ai-tutor-backend-voice
+ * tutor/lesson-wait.ts + voice.service.ts waitForLesson).
  */
 import type { LessonBuild } from "@/types/voice";
 import type { TopicLessonPayload } from "@/lib/topic-lesson";
 import type { PostJson } from "@/lib/text-lesson";
 
-/** How long a message waits for the lesson before the card takes over (a saved lesson takes ~2 s). */
-export const LESSON_GRACE_MS = 6000;
+/** How long a message waits for the lesson before the chat teaches the topic itself (a saved lesson takes ~2 s). */
+export const LESSON_GRACE_MS = 3500;
 
 type BuildReply = Partial<TopicLessonPayload> & {
   found?: boolean;
@@ -123,46 +123,4 @@ export function startLessonBuild(opts: {
   };
 }
 
-// --- What the tutor writes ------------------------------------------------------------------
 
-/** "in about 10 minutes", "in less than a minute" */
-export function aboutTime(sec: number): string {
-  if (sec < 50) return "in less than a minute";
-  const min = Math.max(1, Math.round(sec / 60));
-  return `in about ${min} minute${min === 1 ? "" : "s"}`;
-}
-
-const bare = (title: string) => title.replace(/[?.!]+$/, "");
-
-function meanwhile(card: LessonBuild): string {
-  const other = card.readyTopics.find((t) => t.topicIndex !== card.topicIndex);
-  return other
-    ? `Topic ${other.topicIndex + 1}, **${bare(other.topicTitle)}**, is ready now. Type **start topic ${other.topicIndex + 1}** to open it.`
-    : "You can ask me any question while you wait.";
-}
-
-/** Written once, when the student has picked a topic that is not ready. */
-export function lessonWaitText(card: LessonBuild): string {
-  if (card.status === "failed")
-    return `Sorry, I couldn't get this lesson ready. Type **start topic ${card.topicIndex + 1}** to try again. ${meanwhile(card)}`;
-  if (card.status === "waiting")
-    return `This lesson isn't ready yet, because our AI helper is very busy. I'll try again ${aboutTime(card.retryInSec ?? 60)}, and start it when it's ready. ${meanwhile(card)}`;
-  return `I'm preparing this lesson now, and I'll start as soon as it's ready. ${meanwhile(card)}`;
-}
-
-/** Answer to "okay", "how long?", "why, what is the reason?" while waiting. */
-export function lessonStatusText(card: LessonBuild): string {
-  const topic = `Topic ${card.topicIndex + 1}`;
-  if (card.status === "waiting")
-    return `${topic} isn't ready yet, because our AI helper is very busy. I'll try again ${aboutTime(card.retryInSec ?? 60)}. ${meanwhile(card)}`;
-  return `${topic} is about ${card.percent}% ready. I'll start it as soon as it's done.`;
-}
-
-const WAIT_REMARK =
-  /^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|fine|alright|hello|hi|hey|hmm+|um+|so|and|then|well|please|now)[\s,.!?]*)+$|\bwhat(?:'?s| is)? (?:going on|happening|happened|the (?:reason|status))\b|\b(?:how (?:long|much (?:time|longer|more))|(?:is|are) (?:it|you|topic \w+|(?:the|my) lesson) ready|not ready|(?:the|what) reason|still (?:waiting|loading|preparing)|are you there|what are you doing)\b|^why(?: not)?[\s.!?]*$/i;
-
-/** A remark about the wait itself, not a question about the subject. */
-export function isWaitingRemark(message: string): boolean {
-  const t = (message || "").trim();
-  return !!t && t.split(/\s+/).length <= 9 && WAIT_REMARK.test(t);
-}

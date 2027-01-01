@@ -115,7 +115,7 @@ export function useVoiceTutor(opts: {
   const captureStalledRef = useRef(false);
   const reconnectCaptureRef = useRef<() => void>(() => undefined);
   const sampleRateRef = useRef(16000);
-  const heldPcmRef = useRef<{ pkt: ArrayBuffer; rms: number }[]>([]);
+  const heldPcmRef = useRef<{ pkt: ArrayBuffer; rms: number; tail: boolean }[]>([]);
   const mutedRef = useRef(false);
   const stateRef = useRef<VoiceState>("IDLE");
   const sessionIdRef = useRef("");
@@ -336,6 +336,10 @@ export function useVoiceTutor(opts: {
           const blockUplink = tutorAudible || Date.now() < listenMuteUntilRef.current;
           const pkt = packPcm(i16, sampleRateRef.current, false);
           if (!blockUplink) {
+            // A quick reply starts while the echo tail is still muted: send those frames too, if the student is speaking now.
+            if (rms > FALLBACK_MIN_RMS || vad.voicedMs() > 0) {
+              for (const h of heldPcmRef.current) if (h.tail) sockRef.current?.sendBinary(h.pkt);
+            }
             const sent = sockRef.current?.sendBinary(pkt);
             // Losing speech silently looks like the tutor ignoring the student. While reconnecting,
             // the screen already says so.
@@ -349,7 +353,7 @@ export function useVoiceTutor(opts: {
             if (heldPcmRef.current.length) heldPcmRef.current = [];
           } else {
             // The words that triggered a barge-in, including the confirmation delay.
-            heldPcmRef.current.push({ pkt, rms });
+            heldPcmRef.current.push({ pkt, rms, tail: !tutorAudible });
             if (heldPcmRef.current.length > HELD_FRAMES) heldPcmRef.current.shift();
           }
           // Allow barge-in for the whole SPEAKING turn, including inter-chunk TTS
@@ -510,7 +514,7 @@ export function useVoiceTutor(opts: {
         }
         return;
       }
-      if (type === "transcript") {
+      if (type === "transcript" || type === "turn_replaced") {
         setTranscript((t) => applyTranscriptEvent(t, msg));
         return;
       }

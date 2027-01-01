@@ -1,7 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { spokenMathForDisplay } from "@/lib/spoken-math-display";
-import { spokenListForDisplay } from "@/lib/spoken-list-display";
-import { lessonStepForDisplay } from "@/lib/lesson-step-display";
+import { voiceTextForDisplay } from "@/lib/lesson-step-display";
 import { Bot, Mic, MicOff, PhoneOff, Send, Square, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,7 +123,7 @@ function MessageBubble({
             {isUser ? (
               line.text
             ) : line.text ? (
-              <TutorMessageProse text={lessonStepForDisplay(spokenListForDisplay(spokenMathForDisplay(line.text)))} className="break-words tutor-message-content" />
+              <TutorMessageProse text={voiceTextForDisplay(line.text)} className="break-words tutor-message-content" />
             ) : null}
             {images.length > 0 ? (
               <TextbookImageGallery

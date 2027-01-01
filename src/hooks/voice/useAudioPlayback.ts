@@ -43,8 +43,10 @@ export function useAudioPlayback() {
     src.connect(gainRef.current!);
     const quiet = !nextRef.current || nextRef.current < ac.currentTime - 0.5;
     const startAt = quiet ? ac.currentTime + LEAD_IN_SEC : Math.max(ac.currentTime, nextRef.current);
-    src.start(startAt);
-    nextRef.current = startAt + audio.duration;
+    // On a whole sample, so that pieces of one sentence join without a gap.
+    const at = Math.round(startAt * ac.sampleRate) / ac.sampleRate;
+    src.start(at);
+    nextRef.current = at + audio.duration;
     endsAtRef.current = Date.now() + (nextRef.current - ac.currentTime) * 1000;
     liveRef.current.push(src);
     src.onended = () => {
@@ -54,7 +56,8 @@ export function useAudioPlayback() {
 
   const ensureCtx = useCallback(() => {
     if (!ctxRef.current) {
-      const ac = new AudioContext();
+      // The voice's own rate: the browser would otherwise convert each piece alone and click at the joins.
+      const ac = new AudioContext({ sampleRate: 16000 });
       ctxRef.current = ac;
       gainRef.current = ac.createGain();
       gainRef.current.connect(ac.destination);

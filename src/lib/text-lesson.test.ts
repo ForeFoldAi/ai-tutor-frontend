@@ -272,12 +272,20 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   const { resumeAfterToggle, WHICH_TOPIC_PROMPT } = await import("./text-lesson");
   // Normal reply: even a topic request is answered normally.
   assert.equal(await textLessonTurn("Let's start topic 4", null, scope, { post, mode: "normal" }), null);
-  // Topic lesson: an ordinary question opens the topic that teaches it.
+  // An ordinary question or sum is answered by the chat: it never opens a lesson (live test 2027-01-01).
   calls.length = 0;
-  const opened = await textLessonTurn("what is urbanisation?", null, scope, { post, mode: "lesson" });
+  for (const q of ["what is urbanisation?", "one angle is 70 find others", "give me one question"])
+    assert.equal(await textLessonTurn(q, null, scope, { post, mode: "lesson" }), null, q);
+  assert.equal(calls.length, 0);
+  const opened = await textLessonTurn("start topic 4", null, scope, { post, mode: "lesson" });
   if (opened?.kind !== "reply") throw new Error("lesson mode should open a lesson");
   assert.match(opened.text, /Let's learn topic 4, What Leads to Urbanisation/);
-  assert.equal(calls[0].body.match_content, true);
+  // Practice inside a lesson pauses it, so the next message is not marked as the lesson's answer.
+  const practice = await textLessonTurn("give me one question", opened.lesson, scope, { post, mode: "lesson" });
+  assert.ok(practice?.kind === "chat" && practice.lesson?.paused);
+  assert.equal(await textLessonTurn("90", practice.lesson, scope, { post, mode: "lesson" }), null);
+  const thinking = { ...opened.lesson!, phase: "hook" as const };
+  assert.equal((await textLessonTurn("one angle is 70 find others", thinking, scope, { post, mode: "lesson" }))?.kind, "resume");
   // Ordinary talk and questions no topic teaches: the chat answers them (screenshot 2026-12-29).
   calls.length = 0;
   assert.equal(await textLessonTurn("can you hear me?", null, scope, { post, mode: "lesson" }), null);
@@ -304,25 +312,16 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
   assert.match(resumeAfterToggle(paused).text, /^Let's continue topic 4\./);
 }
 
-// Topic found but its plan cannot be built (AI out of quota): say so, don't fall back to chat.
+// Topic found but its plan cannot be built (AI out of quota): the chat teaches that topic now.
 {
-  const { lessonUnavailable } = await import("./text-lesson");
   const noPlan = (async (path: string, raw: unknown) => {
     const body = raw as Record<string, unknown>;
     if (path === "/auth/topic-lesson" && body.resolve_only)
       return { found: true, topic_index: 0, topic_title: "1.1 Square Numbers", total_topics: 3, next_topic_title: "" };
     return null; // the full plan request fails
   }) as import("./text-lesson").PostJson;
-  const failed = await textLessonTurn("1.1 square numbers", null, scope, { post: noPlan, mode: "lesson" });
-  if (failed?.kind !== "reply") throw new Error("a failed lesson build should still reply");
-  assert.equal(failed.text, lessonUnavailable(0, "1.1 Square Numbers"));
-  assert.match(failed.text, /couldn't prepare the step-by-step lesson for topic 1, \*\*1\.1 Square Numbers\*\*/);
-  assert.equal(failed.lesson, null);
-  assert.equal(failed.card, null);
-  // An explicit "start topic 1" behaves the same way.
-  const again = await textLessonTurn("start topic 1", null, scope, { post: noPlan, mode: "lesson" });
-  if (again?.kind !== "reply") throw new Error();
-  assert.equal(again.text, failed.text);
+  const taught = await textLessonTurn("start topic 1", null, scope, { post: noPlan, mode: "lesson" });
+  assert.deepEqual(taught, { kind: "chat", ask: "Teach me topic 1: 1.1 Square Numbers", lesson: undefined });
 }
 
 // "list the topics" in lesson mode: the chat lists the topics, no lesson is opened.

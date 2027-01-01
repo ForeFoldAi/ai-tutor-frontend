@@ -88,6 +88,7 @@ import {
 import { useLessonPlace } from "@/lib/lesson-place";
 import { startLessonBuild, type LessonBuildHandle } from "@/lib/lesson-build";
 import type { LessonBuild } from "@/types/voice";
+import { voiceTextForDisplay } from "@/lib/lesson-step-display";
 import { ReplyModeToggle } from "@/components/learning/reply-mode-toggle";
 import {
   lessonCard as lessonCardFor,
@@ -613,6 +614,7 @@ export default function AITutorPage() {
   const startGreetingHandledRef = useRef(false);
   const chatHydratedRef = useRef(false);
   const chatHydratingRef = useRef(false);
+  const sendWaitingRef = useRef(false);
   const skipNextPersistRef = useRef(false);
   const allowEmptyPersistRef = useRef(false);
   const persistSnapshotRef = useRef<{
@@ -767,7 +769,7 @@ export default function AITutorPage() {
     void (async () => {
       try {
         const data = await getTutorChapterChat(primaryChapterId);
-        if (cancelled) return;
+        if (cancelled || !chatHydratingRef.current) return;
         chatHydratedRef.current = true;
         skipNextPersistRef.current = true;
         applyTutorChatData(data);
@@ -1056,11 +1058,21 @@ export default function AITutorPage() {
     content: string,
     // lessonReady: the tutor starts a prepared lesson by itself; no student message is shown.
     opts?: { overviewPart?: number; replyMode?: TutorReplyMode; lessonReady?: TopicLessonPayload },
-  ) => {
+  ): Promise<void> => {
     const trimmed = content.trim();
     const auto = !!opts?.lessonReady;
     const hasImage = !auto && Boolean(tutorImage.attached);
     if ((!trimmed && !hasImage) || isLoading || tutorImage.uploading) return;
+    // The old chat is still loading: sent now, the question and its answer vanished when it arrived.
+    if (chatHydratingRef.current) {
+      if (sendWaitingRef.current) return;
+      sendWaitingRef.current = true;
+      for (let i = 0; i < 80 && chatHydratingRef.current; i++) await new Promise((r) => setTimeout(r, 100));
+      chatHydratingRef.current = false; // after 8 s go on without it
+      await new Promise((r) => setTimeout(r, 50)); // let the restored chat reach the next render
+      sendWaitingRef.current = false;
+      return sendMessageRef.current(content, opts);
+    }
     setResumeHidden(true);
 
     let conversation = activeConversation;
@@ -1187,6 +1199,7 @@ export default function AITutorPage() {
       } else if (lessonTurn?.lesson) {
         textLessonsRef.current[conversation.id] = lessonTurn.lesson;
         saveLessons();
+        if (lessonTurn.kind === "chat") setLessonCardData(null);
       }
 
       // Progress + quick replies shown under this answer: the lesson step it teaches, or (after a
@@ -1219,7 +1232,7 @@ export default function AITutorPage() {
           updatedConversation.messages.filter((m) => m.id !== userMessage.id),
         );
         const streamed = await streamChapterChatMessage(
-          (lessonTurn?.kind === "resume" && lessonTurn.ask) || trimmed || "Please help me with this image.",
+          ((lessonTurn?.kind === "resume" || lessonTurn?.kind === "chat") && lessonTurn.ask) || trimmed || "Please help me with this image.",
           chapterCtx,
           {
             onToken: (chunk) => {
@@ -1393,7 +1406,6 @@ export default function AITutorPage() {
 
   function beginLessonBuild(conversationId: string, scope: LessonScope, topicIndex: number, topicTitle: string) {
     lessonBuildRef.current?.handle.stop();
-    const lessonAtPick = textLessonsRef.current[conversationId];
     const handle = startLessonBuild({
       post: postJson,
       scope: scopeBody(scope),
@@ -1403,7 +1415,8 @@ export default function AITutorPage() {
         // stop() of a replaced build must not clear the new build's card.
         if (lessonBuildRef.current && lessonBuildRef.current.handle !== handle) return;
         if (!card || card.status === "failed") lessonBuildRef.current = null;
-        setLessonBuild(card);
+        // Failed: the chat has already taught the topic, so there is nothing to report.
+        setLessonBuild(card?.status === "failed" ? null : card);
       },
       onReady: (ready) => {
         lessonBuildRef.current = null;
@@ -1411,10 +1424,8 @@ export default function AITutorPage() {
         void sendMessageRef.current(`Start topic ${topicIndex + 1}`, { lessonReady: ready, replyMode: "lesson" });
       },
       isQuiet: () => quietRef.current,
-      isElsewhere: () => {
-        const l = textLessonsRef.current[conversationId];
-        return !!l && l !== lessonAtPick && !l.paused && l.phase !== "done";
-      },
+      // The chat is already teaching this topic: the card offers the lesson, it never cuts in.
+      isElsewhere: () => true,
     });
     lessonBuildRef.current = { conversationId, handle };
     return handle;
@@ -2001,7 +2012,7 @@ export default function AITutorPage() {
                     ) : null}
                     {message.role === "assistant" ? (
                       <AssistantMessageContent
-                        content={message.content}
+                        content={message.channel === "voice" ? voiceTextForDisplay(message.content) : message.content}
                         relatedImages={message.relatedImages}
                         mathLesson={message.mathLesson}
                         scienceExperiment={message.scienceExperiment}
@@ -2201,6 +2212,7 @@ export default function AITutorPage() {
                 <div className="pl-9 sm:pl-11">
                   <LessonPreparing
                     build={lessonBuild}
+                    taughtMeanwhile
                     disabled={isLoading}
                     onSay={(text) => void sendMessage(text)}
                   />
@@ -2327,7 +2339,6 @@ export default function AITutorPage() {
                     ? "Ask a question or attach an image…"
                     : "Ask me anything..."
                 }
-                disabled={isLoading}
                 rows={1}
                 className="flex-1 min-h-[44px] max-h-32 resize-none py-2.5 text-base leading-relaxed"
                 data-testid="input-chat-message"

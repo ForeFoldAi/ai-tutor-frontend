@@ -19,8 +19,11 @@ export function LessonPreparing({
   build,
   disabled,
   onSay,
+  taughtMeanwhile,
 }: {
   build: LessonBuild;
+  /** Typed chat: it already teaches the topic, and the student opens the lesson. Voice starts it by itself. */
+  taughtMeanwhile?: boolean;
   disabled?: boolean;
   onSay?: (text: string) => void;
 }) {
@@ -47,7 +50,7 @@ export function LessonPreparing({
 
   const accent = build.status === "ready" ? "text-emerald-600 dark:text-emerald-400" : "text-indigo-600 dark:text-indigo-300";
   const note = {
-    building: "It starts by itself. Ask me anything while you wait.",
+    building: taughtMeanwhile ? "The full lesson is on its way. Keep chatting with me." : "It starts by itself. Ask me anything while you wait.",
     waiting: "The AI helper is busy. I'll try again when the timer ends.",
     failed: "Something went wrong while making this lesson.",
     ready: "Your lesson is saved. Start it whenever you like.",

@@ -30,7 +30,8 @@ export type VoiceEventType =
   | "sdp_answer"
   | "ice"
   | "transcript"
-  | "turn_cancelled";
+  | "turn_cancelled"
+  | "turn_replaced";
 
 export type TranscriptLine = {
   role: "user" | "assistant";

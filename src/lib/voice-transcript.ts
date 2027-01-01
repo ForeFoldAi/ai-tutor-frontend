@@ -31,6 +31,9 @@ export function applyTranscriptEvent(
   const turnId = Number(msg.turnId);
   if (!Number.isFinite(turnId) || turnId <= 0) return lines;
 
+  // "It is too hard." … "I can't do it.": the joined sentence gets one reply, the half's own goes.
+  if (msg.type === "turn_replaced") return lines.filter((l) => l.turnId !== turnId);
+
   if (msg.type === "related_images") {
     const images = Array.isArray(msg.images) ? msg.images : [];
     if (!images.length) return lines;

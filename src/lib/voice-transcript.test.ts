@@ -137,6 +137,13 @@ describe("applyTranscriptEvent", () => {
     assert.equal(lines.length, 0);
   });
 
+  it("drops the first half's reply when the child goes on with the sentence", () => {
+    let lines = applyTranscriptEvent([], { role: "user", text: "It is too hard.", turnId: 2 });
+    lines = applyTranscriptEvent(lines, { role: "assistant", text: "No problem.", turnId: 2, formatted: true });
+    lines = applyTranscriptEvent(lines, { type: "turn_replaced", turnId: 2 });
+    assert.equal(lines.length, 0);
+  });
+
   it("keeps each turn's figures on its own answer across later turns", () => {
     const fig1 = [{ url: "/a.png" }] as never;
     const fig2 = [{ url: "/b.png" }] as never;
