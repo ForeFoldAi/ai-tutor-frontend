@@ -26,4 +26,8 @@ assert.equal(run([[0, 0.001], [0, 0.001], [0, 0.001], [160, 0.018]]), 3);
   for (let i = 0; i < 4; i++) clean.step({ voicedMs: 0, rms: 0.001, tutorPlaying: true });
   assert.equal(clean.firstStudentFrame([0.001, 0.001, 0.001, 0.001, 0.07]), 2);
 }
+// A child's first loud frame, not yet recognised as voice, is not learned as the tutor's leak...
+assert.equal(run([...Array(8).fill([0, 0.001]), [0, 0.13], [0, 0.12], [160, 0.11]] as [number, number][]), 10);
+// ...but a leak that is there from the start is.
+assert.equal(run([[0, 0.02], [0, 0.03], [160, 0.03], [300, 0.03]]), -1);
 console.log("voice-barge-gate tests passed");

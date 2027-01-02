@@ -72,11 +72,11 @@ const text = (r: Awaited<ReturnType<typeof textLessonTurn>>) => (r?.kind === "re
   const { s, say } = chat(() => new Promise((r) => (finish = r)));
   const turn = say("start topic 2");
   await pass(6500);
-  assert.match(text(await turn), /preparing this lesson now/);
+  assert.equal(text(await turn), "(chat)"); // taught by the chat meanwhile
   const pcts = s.cards.map((c) => c!.percent);
   assert.ok(pcts.length >= 3 && pcts.every((p, i) => !i || p >= pcts[i - 1]), String(pcts));
-  assert.match(text(await say("how long?")), /Topic 2 is about \d+% ready/);
-  assert.match(text(await say("start topic 2")), /% ready/); // asked again: no second build
+  assert.equal(await say("ok"), null); // about what the chat just taught, not about the wait
+  assert.equal(text(await say("start topic 2")), "(chat)"); // asked again: no second build
   assert.equal(await say("What is a prime number?"), null); // answered by the normal chat
   s.quiet = false; // an answer is being written, or the student is typing
   finish(lesson(1));
@@ -101,11 +101,10 @@ const text = (r: Awaited<ReturnType<typeof textLessonTurn>>) => (r?.kind === "re
 {
   let tries = 0;
   const { s, say } = chat((i) => (++tries === 1 ? busy : lesson(i)));
-  assert.match(text(await say("start topic 2")), /again in about 10 minutes[\s\S]*Topic 3, \*\*Digits in Disguise\*\*, is ready now/);
+  assert.equal(text(await say("start topic 2")), "(chat)");
+  assert.equal(s.cards.at(-1)!.readyTopics[0].topicTitle, "Digits in Disguise");
   assert.equal(s.cards.at(-1)!.retryInSec, 603);
-  await pass(300_000);
-  assert.match(text(await say("Why what is the reason?")), /very busy.*about 5 minutes/);
-  await pass(310_000);
+  await pass(610_000);
   assert.deepEqual([tries, s.started], [2, 1]);
 }
 // Went on with another lesson: offered, not started; then it opens when asked.
@@ -122,7 +121,7 @@ const text = (r: Awaited<ReturnType<typeof textLessonTurn>>) => (r?.kind === "re
 {
   let tries = 0;
   const { s, say } = chat(() => (tries++, { found: false, progress: { status: "failed" } }));
-  assert.match(text(await say("start topic 1")), /couldn't get this lesson ready/);
+  assert.equal(text(await say("start topic 1")), "(chat)");
   await pass(60_000);
   assert.deepEqual([tries, s.cards.at(-1)!.status], [1, "failed"]);
 }

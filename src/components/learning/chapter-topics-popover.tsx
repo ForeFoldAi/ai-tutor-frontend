@@ -174,7 +174,7 @@ export function ChapterTopicsPopover({ chapterId, onPickTopic, open, onOpenChang
                                 "flex w-full items-start gap-1.5 rounded px-1 text-left text-xs text-muted-foreground hover:bg-muted",
                                 s.current && "bg-primary/5 text-foreground ring-1 ring-primary/30",
                               )}
-                              onClick={() => pick(s.title, s.done ? "revise" : "learn")}
+                              onClick={() => pick(s.title, s.done && !s.needs_practice ? "revise" : "learn")}
                               disabled={!onPickTopic}
                             >
                               {s.done ? (
@@ -184,7 +184,12 @@ export function ChapterTopicsPopover({ chapterId, onPickTopic, open, onOpenChang
                               )}
                               <span>
                                 {cleanDisplayText(s.title)}
-                                {s.current ? <HereBadge /> : s.done ? <ReviseHint /> : null}
+                                {s.needs_practice ? (
+                                  <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                                    Needs practice
+                                  </span>
+                                ) : null}
+                                {s.current ? <HereBadge /> : s.done && !s.needs_practice ? <ReviseHint /> : null}
                               </span>
                             </button>
                           </li>

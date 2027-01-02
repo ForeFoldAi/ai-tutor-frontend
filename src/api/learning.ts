@@ -150,6 +150,9 @@ export interface TutorChatExtrasApi {
   rating?: "up" | "down";
   /** Topic lesson progress shown under this answer (lib/topic-lesson.ts LessonCard). */
   lesson_card?: unknown;
+  /** Ask AI Tutor web search results. */
+  web_images?: unknown[];
+  web_sources?: unknown[];
 }
 
 /** Thumbs up / down on one tutor answer; thumbs-down answers are reviewed and added to the test set. */
@@ -256,6 +259,8 @@ export interface ChapterSubtopicApi {
   key: string;
   title: string;
   done: boolean;
+  /** Its lesson questions were missed: worth going over again. */
+  needs_practice?: boolean;
   /** The part the student studied most recently. */
   current?: boolean;
 }

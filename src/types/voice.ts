@@ -30,7 +30,8 @@ export type VoiceEventType =
   | "sdp_answer"
   | "ice"
   | "transcript"
-  | "turn_cancelled";
+  | "turn_cancelled"
+  | "turn_replaced";
 
 export type TranscriptLine = {
   role: "user" | "assistant";
@@ -91,6 +92,7 @@ export type LessonCard = {
   summary?: string[];
   score?: { correct: number; asked: number };
   sideQuestion?: boolean;
+  part?: { n: number; total: number; title: string };
   roadmap?: string[];
   hardTerms?: { term: string; meaning: string }[];
   interactive?: {

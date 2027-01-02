@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lessonStepForDisplay } from "./lesson-step-display";
+import { lessonStepForDisplay, voiceTextForDisplay } from "./lesson-step-display";
 
 // Live voice test 2026-12-21: a whole step arrived as one paragraph.
 const step =
@@ -73,4 +73,23 @@ assert.equal(
     "**Answer:** -2, which is even.",
     "**Your turn:** Is 6x + 4 always even?",
   ].join("\n\n"),
+);
+
+// A saved voice chat opened again (user's screenshot, 2027-01-01): laid out like in the call, not one block.
+const saved = voiceTextForDisplay(
+  "Interesting thought. Let's check it. Step 1 of 10: Building Cubes with Unit Blocks. You want to build a big cube. To make a 2 cm cube, you need two layers. " +
+    "You multiply 4 by 2. This gives 8 blocks total. Let's follow one example. Start with a 2 cm cube. 4 plus 4 is 8. " +
+    "Press Play on the picture to watch it step by step. Now your turn. How many 1 cm cubes make a 4 cm cube?",
+);
+assert.ok(saved.includes("**Step 1 of 10 · Building Cubes with Unit Blocks**\n"));
+assert.ok(saved.includes("\n\n**Let's follow one example:** Start with a 2 cm cube. 4 + 4 is 8."));
+assert.ok(saved.endsWith("\n\n**Your turn:** How many 1 cm cubes make a 4 cm cube?"));
+const laidOut = "### Step 1 of 10: Cubes\nWe build.\n\n**Cube with side 2 cm**\n1. Blocks in one layer: 2 × 2 = 4\n\n**Your turn:** How many?";
+assert.equal(voiceTextForDisplay(laidOut), laidOut);
+
+// The part is named before its first step: a line of its own.
+assert.ok(
+  lessonStepForDisplay("Great, let's go on. Part 2: Patterns in squares. Step 3 of 9: Last Digits. Squares end in 0 or 1. Now your turn. Is 7 a square?").startsWith(
+    "Great, let's go on.\n\nPart 2: **Patterns in squares**\n\n**Step 3 of 9 · Last Digits**\n",
+  ),
 );

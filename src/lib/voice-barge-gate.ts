@@ -3,7 +3,7 @@
  * A single word ("Stop.") must pass; the tutor's own voice leaking into the mic must not.
  */
 
-/** Voiced speech needed — one syllable scores 130–260 ms on Silero; a tap or click about 32 ms. */
+/** Voiced speech needed — one syllable scores 130–260 ms on Silero, a tap or click about 32 ms. */
 export const BARGE_MIN_VOICED_MS = 128;
 /** The student must be this much louder than the tutor's leak into the mic. */
 const ECHO_RATIO = 1.6;
@@ -14,6 +14,10 @@ const MIN_STUDENT_RMS = 0.012;
 const MEASURE_FRAMES = 3;
 /** Below this the leak is too faint to be transcribed. */
 const LEAK_RMS = 0.002;
+/** After ~1.5 s of the tutor's voice the leak is known... */
+const KNOWN_FRAMES = 6;
+/** ...and a sudden sound this much louder is not it. */
+const JUMP_RATIO = 8;
 
 export class BargeGate {
   /** Loudness of the tutor's own voice in the mic; 0 until measured. */
@@ -37,7 +41,10 @@ export class BargeGate {
   step(f: { voicedMs: number; rms: number; tutorPlaying: boolean }): boolean {
     if (!f.voicedMs) {
       this.peak = 0;
-      if (f.tutorPlaying) this.learn(f.rms);
+      // Silero is slow to recognise a child: their first loud frame was learned as the tutor's
+      // leak, and nothing they said after it could be loud enough to cut in.
+      const notLeak = this.measured >= KNOWN_FRAMES && f.rms > Math.max(MIN_STUDENT_RMS, this.floor * JUMP_RATIO);
+      if (f.tutorPlaying && !notLeak) this.learn(f.rms);
       return false;
     }
     this.peak = Math.max(this.peak, f.rms);

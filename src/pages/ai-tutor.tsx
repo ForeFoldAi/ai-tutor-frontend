@@ -88,6 +88,7 @@ import {
 import { useLessonPlace } from "@/lib/lesson-place";
 import { startLessonBuild, type LessonBuildHandle } from "@/lib/lesson-build";
 import type { LessonBuild } from "@/types/voice";
+import { voiceTextForDisplay } from "@/lib/lesson-step-display";
 import { ReplyModeToggle } from "@/components/learning/reply-mode-toggle";
 import {
   lessonCard as lessonCardFor,
@@ -357,6 +358,8 @@ type AnswerMeta = {
   llm_failed?: boolean;
   topic_tag?: TopicPointerApi | null;
   checked?: boolean;
+  /** The answer stopped before its end (length limit, or the connection dropped). */
+  truncated?: boolean;
 };
 
 /** Resolve a lesson-step interactive (lab / math visual) without a free-form chat turn. */
@@ -451,6 +454,7 @@ async function streamChapterChatMessage(
   const decoder = new TextDecoder();
   let buffer = "";
   let full = "";
+  let finished = false;
 
   const parseLine = (trimmed: string) => {
     if (!trimmed) return;
@@ -492,6 +496,7 @@ async function streamChapterChatMessage(
     } else if (evt.type === "status" && evt.stage) {
       handlers.onStatus?.(evt.stage);
     } else if (evt.type === "done") {
+      finished = true;
       handlers.onDone?.(
         {
           quiz_state: evt.quiz_state ?? null,
@@ -503,6 +508,7 @@ async function streamChapterChatMessage(
           sources: Array.isArray(evt.sources) ? evt.sources : undefined,
           grounded: typeof evt.grounded === "boolean" ? evt.grounded : undefined,
           llm_failed: evt.llm_failed === true,
+          truncated: evt.truncated === true,
           topic_tag: evt.topic_tag && typeof evt.topic_tag === "object" ? evt.topic_tag : undefined,
           checked:
             evt.math_engine_solved === true ||
@@ -533,6 +539,8 @@ async function streamChapterChatMessage(
   if (buffer.trim()) {
     parseLine(buffer.trim());
   }
+  // The server always ends with "done": without it the connection dropped mid-answer.
+  if (!finished && !signal?.aborted) throw new Error("stream ended early");
 
   return full;
 }
@@ -544,6 +552,7 @@ NON_ANSWER_TEXTS.add(MSG.tutorError);
 const STREAM_STATUS_TEXT: Record<string, string> = {
   searching: "Looking in your chapter…",
   thinking: "Writing your answer…",
+  checking: "Checking the working…",
   waiting: "Lots of students are asking right now — you're next…",
 };
 
@@ -605,6 +614,7 @@ export default function AITutorPage() {
   const startGreetingHandledRef = useRef(false);
   const chatHydratedRef = useRef(false);
   const chatHydratingRef = useRef(false);
+  const sendWaitingRef = useRef(false);
   const skipNextPersistRef = useRef(false);
   const allowEmptyPersistRef = useRef(false);
   const persistSnapshotRef = useRef<{
@@ -759,7 +769,7 @@ export default function AITutorPage() {
     void (async () => {
       try {
         const data = await getTutorChapterChat(primaryChapterId);
-        if (cancelled) return;
+        if (cancelled || !chatHydratingRef.current) return;
         chatHydratedRef.current = true;
         skipNextPersistRef.current = true;
         applyTutorChatData(data);
@@ -1048,11 +1058,21 @@ export default function AITutorPage() {
     content: string,
     // lessonReady: the tutor starts a prepared lesson by itself; no student message is shown.
     opts?: { overviewPart?: number; replyMode?: TutorReplyMode; lessonReady?: TopicLessonPayload },
-  ) => {
+  ): Promise<void> => {
     const trimmed = content.trim();
     const auto = !!opts?.lessonReady;
     const hasImage = !auto && Boolean(tutorImage.attached);
     if ((!trimmed && !hasImage) || isLoading || tutorImage.uploading) return;
+    // The old chat is still loading: sent now, the question and its answer vanished when it arrived.
+    if (chatHydratingRef.current) {
+      if (sendWaitingRef.current) return;
+      sendWaitingRef.current = true;
+      for (let i = 0; i < 80 && chatHydratingRef.current; i++) await new Promise((r) => setTimeout(r, 100));
+      chatHydratingRef.current = false; // after 8 s go on without it
+      await new Promise((r) => setTimeout(r, 50)); // let the restored chat reach the next render
+      sendWaitingRef.current = false;
+      return sendMessageRef.current(content, opts);
+    }
     setResumeHidden(true);
 
     let conversation = activeConversation;
@@ -1120,6 +1140,14 @@ export default function AITutorPage() {
     };
     setActiveConversation(conversationWithAssistant);
 
+    // The answer belongs to this chat and this message, whichever chat is open when it arrives.
+    const patchReply = (change: (last: Message) => Partial<Message>) =>
+      setActiveConversation((prev) => {
+        const last = prev?.messages[prev.messages.length - 1];
+        if (!prev || !last || prev.id !== conversation!.id || last.id !== assistantMessage.id) return prev;
+        return { ...prev, messages: [...prev.messages.slice(0, -1), { ...last, ...change(last) }] };
+      });
+
     const streamController = new AbortController();
     chatStreamAbortRef.current = streamController;
     try {
@@ -1137,19 +1165,12 @@ export default function AITutorPage() {
         lesson?: MathLesson | null,
         experiment?: ScienceExperiment | null,
       ) => {
-        setActiveConversation((prev) => {
-          if (!prev) return prev;
-          const messages = [...prev.messages];
-          const last = messages[messages.length - 1];
-          messages[messages.length - 1] = {
-            ...last,
-            content,
-            relatedImages: images ?? last.relatedImages,
-            mathLesson: lesson !== undefined ? lesson : last.mathLesson,
-            scienceExperiment: experiment !== undefined ? experiment : last.scienceExperiment,
-          };
-          return { ...prev, messages };
-        });
+        patchReply((last) => ({
+          content,
+          relatedImages: images ?? last.relatedImages,
+          mathLesson: lesson !== undefined ? lesson : last.mathLesson,
+          scienceExperiment: experiment !== undefined ? experiment : last.scienceExperiment,
+        }));
       };
 
       // Topic lesson mode: "start topic 4" / "next topic" / "Explain <topic title>" teaches the
@@ -1178,6 +1199,7 @@ export default function AITutorPage() {
       } else if (lessonTurn?.lesson) {
         textLessonsRef.current[conversation.id] = lessonTurn.lesson;
         saveLessons();
+        if (lessonTurn.kind === "chat") setLessonCardData(null);
       }
 
       // Progress + quick replies shown under this answer: the lesson step it teaches, or (after a
@@ -1189,12 +1211,7 @@ export default function AITutorPage() {
             ? lessonTurn.card
             : undefined;
       if (messageLessonCard) {
-        setActiveConversation((prev) => {
-          if (!prev) return prev;
-          const messages = [...prev.messages];
-          messages[messages.length - 1] = { ...messages[messages.length - 1], lessonCard: messageLessonCard };
-          return { ...prev, messages };
-        });
+        patchReply(() => ({ lessonCard: messageLessonCard }));
       }
 
       if (lessonTurn?.kind === "reply") {
@@ -1211,10 +1228,11 @@ export default function AITutorPage() {
         patchAssistant(fullContent, relatedImages, mathLesson, scienceExperiment);
       } else if (chapterCtx) {
         const history = buildConversationHistory(
-          updatedConversation.messages.filter((m) => m.id !== assistantMessage.id),
+          // The question itself is sent as `query`; repeating it here asked the tutor twice.
+          updatedConversation.messages.filter((m) => m.id !== userMessage.id),
         );
         const streamed = await streamChapterChatMessage(
-          (lessonTurn?.kind === "resume" && lessonTurn.ask) || trimmed || "Please help me with this image.",
+          ((lessonTurn?.kind === "resume" || lessonTurn?.kind === "chat") && lessonTurn.ask) || trimmed || "Please help me with this image.",
           chapterCtx,
           {
             onToken: (chunk) => {
@@ -1248,29 +1266,22 @@ export default function AITutorPage() {
             onStatus: (stage) => setStreamStatus(STREAM_STATUS_TEXT[stage] ?? null),
             onDone: (state, more, meta) => {
               answerMeta = meta;
-              setActiveConversation((prev) => {
-                if (!prev) return prev;
-                const messages = [...prev.messages];
-                const last = messages[messages.length - 1];
-                messages[messages.length - 1] = {
-                  ...last,
-                  sources: meta.sources,
-                  grounded: meta.grounded,
-                  isError: meta.llm_failed || undefined,
-                  topicTag: meta.topic_tag ?? undefined,
-                };
-                return { ...prev, messages };
-              });
+              patchReply(() => ({
+                sources: meta.sources,
+                grounded: meta.grounded,
+                isError: meta.llm_failed || undefined,
+                topicTag: meta.topic_tag ?? undefined,
+              }));
+              if (meta.truncated) {
+                toast({
+                  title: "This answer was cut short",
+                  description: "Ask again, or ask about one part at a time to get the rest.",
+                });
+              }
               continuePart = more.overview_next_part ?? undefined;
               continueParts = more.overview_parts ?? undefined;
               if (continuePart) {
-                setActiveConversation((prev) => {
-                  if (!prev) return prev;
-                  const messages = [...prev.messages];
-                  const last = messages[messages.length - 1];
-                  messages[messages.length - 1] = { ...last, continuePart, continueParts };
-                  return { ...prev, messages };
-                });
+                patchReply(() => ({ continuePart, continueParts }));
               }
               const prev = tutorTurnStateRef.current[conversation!.id] ?? {};
               tutorTurnStateRef.current[conversation!.id] = {
@@ -1351,6 +1362,12 @@ export default function AITutorPage() {
             lessonCard: messageLessonCard,
           },
         ];
+        // Left this chat and came back while the answer was being written: show it now.
+        setActiveConversation((prev) =>
+          prev?.id === conversation!.id && prev.messages.length < finalMessages.length
+            ? { ...prev, messages: finalMessages }
+            : prev,
+        );
         persistChapterChat(primaryChapterId, finalMessages, chapterCtx?.subject ?? "", {
           threadId: conversation.id,
           activeThreadId: conversation.id,
@@ -1365,17 +1382,14 @@ export default function AITutorPage() {
     } catch (error) {
       const stopped = streamController.signal.aborted;
       if (!stopped) console.error("Chat error:", error);
-      setActiveConversation((prev) => {
-        if (!prev) return prev;
-        const messages = [...prev.messages];
-        const last = messages[messages.length - 1];
-        messages[messages.length - 1] = {
-          ...last,
-          // Stop keeps the partial answer; only a real failure replaces it.
-          content: stopped ? last.content.trim() || STOPPED_TEXT : knownStudentMessage(error) ?? MSG.tutorError,
-          isError: stopped ? !last.content.trim() : true,
+      patchReply((last) => {
+        // Whatever was already written stays; the student was reading it.
+        const partial = last.content.trim();
+        const problem = stopped ? STOPPED_TEXT : (knownStudentMessage(error) ?? MSG.tutorError);
+        return {
+          content: !partial ? problem : stopped ? partial : `${partial}\n\n*${problem}*`,
+          isError: !stopped || !partial,
         };
-        return { ...prev, messages };
       });
     } finally {
       if (chatStreamAbortRef.current === streamController) chatStreamAbortRef.current = null;
@@ -1392,7 +1406,6 @@ export default function AITutorPage() {
 
   function beginLessonBuild(conversationId: string, scope: LessonScope, topicIndex: number, topicTitle: string) {
     lessonBuildRef.current?.handle.stop();
-    const lessonAtPick = textLessonsRef.current[conversationId];
     const handle = startLessonBuild({
       post: postJson,
       scope: scopeBody(scope),
@@ -1402,7 +1415,8 @@ export default function AITutorPage() {
         // stop() of a replaced build must not clear the new build's card.
         if (lessonBuildRef.current && lessonBuildRef.current.handle !== handle) return;
         if (!card || card.status === "failed") lessonBuildRef.current = null;
-        setLessonBuild(card);
+        // Failed: the chat has already taught the topic, so there is nothing to report.
+        setLessonBuild(card?.status === "failed" ? null : card);
       },
       onReady: (ready) => {
         lessonBuildRef.current = null;
@@ -1410,10 +1424,8 @@ export default function AITutorPage() {
         void sendMessageRef.current(`Start topic ${topicIndex + 1}`, { lessonReady: ready, replyMode: "lesson" });
       },
       isQuiet: () => quietRef.current,
-      isElsewhere: () => {
-        const l = textLessonsRef.current[conversationId];
-        return !!l && l !== lessonAtPick && !l.paused && l.phase !== "done";
-      },
+      // The chat is already teaching this topic: the card offers the lesson, it never cuts in.
+      isElsewhere: () => true,
     });
     lessonBuildRef.current = { conversationId, handle };
     return handle;
@@ -1522,6 +1534,7 @@ export default function AITutorPage() {
     };
     el.onended = () => {
       setIsVoicePlaying(false);
+      setIsVoiceLoading(false);
       audioRef.current = null;
     };
   };
@@ -1598,13 +1611,29 @@ export default function AITutorPage() {
       lastVoiceUrl.current = URL.createObjectURL(blob);
       lastVoicedMessageId.current = message.id;
 
-      if (!shouldPlay) {
+      if (shouldPlay && player) {
+        // MSE keeps the element open until the stream is closed, so "ended" never
+        // fires and the button would stay on Stop after the answer finishes.
+        player.signalNoMoreChunks();
+        await player.waitForPlaybackEnd(10 * 60_000);
+        if (chatVoicePlayerRef.current === player) {
+          player.stop();
+          chatVoicePlayerRef.current = null;
+          audioRef.current = null;
+          setIsVoicePlaying(false);
+          setIsVoiceLoading(false);
+        }
+      } else if (!shouldPlay) {
         setIsVoiceLoading(false);
       }
     } catch (error) {
       if ((error as Error)?.name === "AbortError") return;
       console.error("Voice error:", error);
       setVoiceError(studentFriendlyError(error, MSG.voiceError));
+      chatVoicePlayerRef.current?.stop();
+      chatVoicePlayerRef.current = null;
+      audioRef.current = null;
+      setIsVoicePlaying(false);
       setIsVoiceLoading(false);
     } finally {
       if (chatVoiceAbortRef.current === controller) {
@@ -2000,7 +2029,7 @@ export default function AITutorPage() {
                     ) : null}
                     {message.role === "assistant" ? (
                       <AssistantMessageContent
-                        content={message.content}
+                        content={message.channel === "voice" ? voiceTextForDisplay(message.content) : message.content}
                         relatedImages={message.relatedImages}
                         mathLesson={message.mathLesson}
                         scienceExperiment={message.scienceExperiment}
@@ -2200,6 +2229,7 @@ export default function AITutorPage() {
                 <div className="pl-9 sm:pl-11">
                   <LessonPreparing
                     build={lessonBuild}
+                    taughtMeanwhile
                     disabled={isLoading}
                     onSay={(text) => void sendMessage(text)}
                   />
@@ -2326,7 +2356,6 @@ export default function AITutorPage() {
                     ? "Ask a question or attach an image…"
                     : "Ask me anything..."
                 }
-                disabled={isLoading}
                 rows={1}
                 className="flex-1 min-h-[44px] max-h-32 resize-none py-2.5 text-base leading-relaxed"
                 data-testid="input-chat-message"

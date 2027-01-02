@@ -6,12 +6,19 @@
  * paragraphs and the notes into bullets. Speech is untouched. Text without a "Step n of m:"
  * heading is returned unchanged.
  */
+import { spokenListForDisplay } from "./spoken-list-display";
+import { spokenMathForDisplay } from "./spoken-math-display";
+
+/** A voice reply as the screen shows it, in the call and again when the saved chat is opened. */
+export const voiceTextForDisplay = (text: string): string => lessonStepForDisplay(spokenListForDisplay(spokenMathForDisplay(text)));
+
 const HEAD_RE = /\bStep (\d+) of (\d+): ([^.?!]+)[.?!]?\s*/;
 const SENTENCE_RE = /(?<=[.?!])\s+(?=[A-Z"'(])/;
 
 type Kind = "worked" | "example" | "notes" | "words" | "careful" | "turn";
 const MARKERS: { re: RegExp; kind: Kind; title: string }[] = [
   { re: /Let's solve it step by step\.\s*/, kind: "worked", title: "Let's solve it step by step" },
+  { re: /Let's follow one example\.\s*/, kind: "example", title: "Let's follow one example" },
   { re: /Side by side:\s*/, kind: "example", title: "Side by side" },
   { re: /Work through this:\s*/, kind: "example", title: "Work through this" },
   { re: /Another example from your textbook:\s*/, kind: "example", title: "Example from your textbook" },
@@ -20,7 +27,7 @@ const MARKERS: { re: RegExp; kind: Kind; title: string }[] = [
   { re: /Hold onto this:\s*/, kind: "notes", title: "Hold onto this" },
   { re: /Words? to know:\s*/, kind: "words", title: "Word to know" },
   { re: /Careful:\s*/, kind: "careful", title: "Careful" },
-  { re: /(?:Now tell me|Try this|Now):\s*/, kind: "turn", title: "Your turn" },
+  { re: /(?:(?:Now tell me|Try this|Now):|Now your turn\.)\s*/, kind: "turn", title: "Your turn" },
 ];
 // Short on-screen cues ("Look at Figure 1.2 on your screen.") get their own italic line.
 const CUE_RE =
@@ -61,7 +68,7 @@ function formatStep(text: string): string {
   let rest = text.slice(head.index + head[0].length);
   // Some steps end on a bare question ("Will locker 16 stay open or closed? Why?") with no label:
   // give it one, so it is not swallowed by the section before it.
-  if (!/(?:Now tell me|Try this|Now):\s*/.test(rest)) {
+  if (!/(?:Now tell me|Try this|Now):\s*|Now your turn\./.test(rest)) {
     const sentences = rest.split(SENTENCE_RE);
     let k = sentences.length;
     while (k > 1 && /\?\s*$/.test(sentences[k - 1])) k--;
@@ -84,7 +91,11 @@ function formatStep(text: string): string {
   if (!sections.length) return text;
 
   const out: string[] = [];
-  if (before) out.push(before);
+  // "Part 2: Patterns in squares." said before its first step: a line of its own above the step.
+  const part = /(?:^|\s)(Part \d+: [^.]+)\.$/.exec(before);
+  const lead = part ? before.slice(0, part.index).trim() : before;
+  if (lead) out.push(lead);
+  if (part) out.push(part[1].replace(/: (.+)$/, ": **$1**"));
   // The chat renderer drops a heading that stands alone in its block: keep it on top of its text.
   const heading = `**Step ${head[1]} of ${head[2]} · ${head[3].trim()}**`;
 

@@ -322,13 +322,79 @@ function parseBulletLine(line: string): string | null {
   return match ? match[1] : null;
 }
 
+const NUMBERED_LINE_RE = /^\s{0,3}(\d{1,2})[.)]\s+(.*)$/;
+/** "**Rule:** …", "**Answer:** …": the line to remember gets its own box. */
+const KEY_LINE_RE = /^\*\*(?:Rule|Answer|Final answer|Formula):?\*\*:?\s*\S/i;
+/** "Blocks in one layer: 2 × 2 = 4" -> the words, then the sum, so that the sum stands out. */
+const LABEL_SUM_RE = /^([^:=|]{2,70}):\s+([^:]*\d[^:]*=[^:]*)$/;
+
+const TABLE_LINE_RE = /^\s*\|.*\|?\s*$/;
+
+/** "| a | b |" lines as a real table. The row of dashes is dropped; the first row is the heading. */
+function renderTable(lines: string[], key: string): ReactNode {
+  const [head, ...rows] = lines
+    .filter((l) => !/^[\s|:-]+$/.test(l))
+    .map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+  if (!head) return null;
+  return (
+    <div key={key} className="overflow-x-auto rounded-lg border border-border/60">
+      <table className="w-full border-collapse text-left">
+        <thead className="bg-muted/40">
+          <tr>{head.map((c, i) => <th key={i} className="px-2 py-2 sm:px-3 align-top font-semibold">{renderTutorText(c)}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-border/40">
+              {head.map((_, j) => <td key={j} className="min-w-[4.5rem] break-words px-2 py-2 sm:min-w-[7rem] sm:px-3 align-top">{renderTutorText(r[j] ?? "")}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Render prose lines; bullets use hanging indent so wrap stays under the text, not under •. */
 function renderLinesWithBullets(text: string, keyPrefix: string): ReactNode {
   const lines = text.split("\n");
   const nodes: ReactNode[] = [];
   let para: string[] = [];
   let bullets: string[] = [];
+  let table: string[] = [];
+  let numbered: [string, string][] = [];
   let part = 0;
+
+  const flushNumbered = () => {
+    if (numbered.length === 0) return;
+    nodes.push(
+      <ol key={`${keyPrefix}-ol${part++}`} className="m-0 list-none space-y-1.5 p-0">
+        {numbered.map(([n, item], i) => {
+          const sum = item.match(LABEL_SUM_RE);
+          return (
+            <li key={`${keyPrefix}-n${i}`} className="flex gap-2">
+              <span className="min-w-[1.25rem] shrink-0 select-none text-right tabular-nums text-muted-foreground">{n}.</span>
+              <span className="min-w-0 flex-1">
+                {sum ? (
+                  <>
+                    {renderTutorText(sum[1])}:{" "}
+                    <span className="inline-block rounded bg-background/70 px-1.5 font-semibold tabular-nums">{renderTutorText(sum[2])}</span>
+                  </>
+                ) : (
+                  renderTutorText(item)
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>,
+    );
+    numbered = [];
+  };
+
+  const flushTable = () => {
+    if (table.length > 0) nodes.push(renderTable(table, `${keyPrefix}-t${part++}`));
+    table = [];
+  };
 
   const flushPara = () => {
     if (para.length === 0) return;
@@ -358,17 +424,44 @@ function renderLinesWithBullets(text: string, keyPrefix: string): ReactNode {
   };
 
   for (const line of lines) {
+    if (TABLE_LINE_RE.test(line)) {
+      flushPara();
+      flushBullets();
+      flushNumbered();
+      table.push(line);
+      continue;
+    }
+    flushTable();
     const bulletBody = parseBulletLine(line);
     if (bulletBody !== null) {
       flushPara();
+      flushNumbered();
       bullets.push(bulletBody);
       continue;
     }
     flushBullets();
+    const item = line.match(NUMBERED_LINE_RE);
+    if (item) {
+      flushPara();
+      numbered.push([item[1], item[2]]);
+      continue;
+    }
+    flushNumbered();
+    if (KEY_LINE_RE.test(line.trim())) {
+      flushPara();
+      nodes.push(
+        <p key={`${keyPrefix}-k${part++}`} className="m-0 rounded-lg border-l-4 border-primary/60 bg-primary/10 px-3 py-2">
+          {renderTutorText(line.trim())}
+        </p>,
+      );
+      continue;
+    }
     para.push(line);
   }
   flushPara();
   flushBullets();
+  flushNumbered();
+  flushTable();
 
   if (nodes.length === 0) return null;
   if (nodes.length === 1) return nodes[0];

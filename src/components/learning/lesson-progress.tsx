@@ -101,6 +101,14 @@ export function LessonProgress({
           Topic {card.topicIndex + 1} of {card.totalTopics}
         </span>
         <span aria-hidden>·</span>
+        {card.part ? (
+          <>
+            <span className="truncate" title={card.part.title}>
+              Part {card.part.n} of {card.part.total}: {card.part.title}
+            </span>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
         <span>{lessonStage(card)}</span>
         {card.score && card.score.asked > 0 ? (
           <>

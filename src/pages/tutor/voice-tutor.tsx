@@ -80,7 +80,9 @@ export default function VoiceTutorPage() {
   const voice = useVoiceTutor({ token: token || "", scope, greet, conversationHistory: priorTurns, replyMode, lessonPlace });
 
   // Keep the spoken conversation: saved as its own thread in this chapter's chat history.
-  const savedTranscriptRef = useRef(0);
+  // Saved after every answer, into the same thread, so a closed tab loses nothing.
+  const savedTranscriptRef = useRef("");
+  const callRef = useRef({ id: "", times: new Map<string, string>() });
   const transcriptRef = useRef(voice.transcript);
   transcriptRef.current = voice.transcript;
   // After each finished answer, refresh the checklist / "Now:" line (progress is saved in the
@@ -97,17 +99,24 @@ export default function VoiceTutorPage() {
   const saveVoiceTranscript = useCallback(() => {
     if (primaryChapterId == null || Number.isNaN(primaryChapterId) || !scope) return;
     const lines = transcriptRef.current.filter((l) => !l.pending && l.text.trim());
-    if (lines.length < 2 || lines.length === savedTranscriptRef.current) return;
-    savedTranscriptRef.current = lines.length;
-    const now = Date.now();
+    if (lines.length < 2) return;
+    const said = lines.map((l) => l.text).join("\n");
+    if (said === savedTranscriptRef.current) return;
+    savedTranscriptRef.current = said;
+    const call = callRef.current;
+    if (!call.id) call.id = `voice-${Date.now()}`;
+    const at = (id: string) => {
+      if (!call.times.has(id)) call.times.set(id, new Date().toISOString());
+      return call.times.get(id)!;
+    };
     void saveTutorChapterChat(primaryChapterId, {
       subject_name: scope.subject,
-      new_thread: true,
-      messages: lines.map((l, i) => ({
-        id: `voice-${now}-${i}`,
+      thread_id: call.id,
+      messages: lines.map((l) => ({
+        id: `${call.id}-${l.turnId}-${l.role}`,
         role: l.role,
         content: l.text,
-        created_at: new Date(now).toISOString(),
+        created_at: at(`${l.turnId}-${l.role}`),
         extras: {
           channel: "voice" as const,
           ...(l.images?.length ? { related_images: l.images } : {}),
@@ -118,13 +127,22 @@ export default function VoiceTutorPage() {
     })
       .then(() => void queryClient.invalidateQueries({ queryKey: LEARNING_OVERVIEW_KEY }))
       .catch(() => {
-        savedTranscriptRef.current = 0;
+        savedTranscriptRef.current = "";
       });
   }, [primaryChapterId, scope, queryClient]);
 
   useEffect(() => {
     if (voice.state === "ENDED") saveVoiceTranscript();
   }, [voice.state, saveVoiceTranscript]);
+  useEffect(() => {
+    if (!voice.transcript.length) {
+      callRef.current = { id: "", times: new Map() }; // a new call is a new chat
+      return;
+    }
+    // The answer's text grows while it is spoken: save when it has been still for a moment.
+    const t = window.setTimeout(saveVoiceTranscript, 1500);
+    return () => window.clearTimeout(t);
+  }, [voice.transcript, saveVoiceTranscript]);
   useEffect(() => () => saveVoiceTranscript(), [saveVoiceTranscript]);
 
   const [completed, setCompleted] = useState(false);

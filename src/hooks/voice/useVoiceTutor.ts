@@ -115,7 +115,7 @@ export function useVoiceTutor(opts: {
   const captureStalledRef = useRef(false);
   const reconnectCaptureRef = useRef<() => void>(() => undefined);
   const sampleRateRef = useRef(16000);
-  const heldPcmRef = useRef<{ pkt: ArrayBuffer; rms: number }[]>([]);
+  const heldPcmRef = useRef<{ pkt: ArrayBuffer; rms: number; tail: boolean }[]>([]);
   const mutedRef = useRef(false);
   const stateRef = useRef<VoiceState>("IDLE");
   const sessionIdRef = useRef("");
@@ -133,6 +133,8 @@ export function useVoiceTutor(opts: {
   /** Loudest mic frame since the speech check last answered: it can cover several frames at once. */
   const uncheckedRmsRef = useRef(0);
   const loudFramesRef = useRef(0);
+  /** Frames of speech (~0.25 s each) a slow connection made us drop since the last notice. */
+  const lostFramesRef = useRef(0);
   const agentModeRef = useRef(opts.agentMode);
   const historyRef = useRef(opts.conversationHistory);
   const scopeRef = useRef(opts.scope);
@@ -180,6 +182,10 @@ export function useVoiceTutor(opts: {
   stateRef.current = state;
   mutedRef.current = muted;
   tokenRef.current = opts.token;
+
+  const openSocketRef = useRef<() => void>(() => undefined);
+  /** The server hears the student speaking right now. */
+  const hearingRef = useRef(false);
 
   const pushFreshToken = useCallback(async (): Promise<string | null> => {
     const fresh = await refreshAccessToken();
@@ -330,11 +336,24 @@ export function useVoiceTutor(opts: {
           const blockUplink = tutorAudible || Date.now() < listenMuteUntilRef.current;
           const pkt = packPcm(i16, sampleRateRef.current, false);
           if (!blockUplink) {
-            sockRef.current?.sendBinary(pkt);
+            // A quick reply starts while the echo tail is still muted: send those frames too, if the student is speaking now.
+            if (rms > FALLBACK_MIN_RMS || vad.voicedMs() > 0) {
+              for (const h of heldPcmRef.current) if (h.tail) sockRef.current?.sendBinary(h.pkt);
+            }
+            const sent = sockRef.current?.sendBinary(pkt);
+            // Losing speech silently looks like the tutor ignoring the student. While reconnecting,
+            // the screen already says so.
+            if (sent === false && rms > FALLBACK_MIN_RMS && stateRef.current !== "CONNECTING") {
+              if (++lostFramesRef.current >= 2) {
+                lostFramesRef.current = 0;
+                setPoorNetwork(true);
+                setHint("Your connection is weak and I missed some words. Please say that again.");
+              }
+            }
             if (heldPcmRef.current.length) heldPcmRef.current = [];
           } else {
             // The words that triggered a barge-in, including the confirmation delay.
-            heldPcmRef.current.push({ pkt, rms });
+            heldPcmRef.current.push({ pkt, rms, tail: !tutorAudible });
             if (heldPcmRef.current.length > HELD_FRAMES) heldPcmRef.current.shift();
           }
           // Allow barge-in for the whole SPEAKING turn, including inter-chunk TTS
@@ -435,6 +454,7 @@ export function useVoiceTutor(opts: {
         }
         return;
       }
+      hearingRef.current = type === "student_started_speaking" || (hearingRef.current && type !== "student_stopped_speaking" && type !== "ai_interrupted");
       if (type === "student_started_speaking") {
         setState("PROCESSING");
         stateRef.current = "PROCESSING";
@@ -494,7 +514,7 @@ export function useVoiceTutor(opts: {
         }
         return;
       }
-      if (type === "transcript") {
+      if (type === "transcript" || type === "turn_replaced") {
         setTranscript((t) => applyTranscriptEvent(t, msg));
         return;
       }
@@ -509,7 +529,8 @@ export function useVoiceTutor(opts: {
       }
       if (type === "ai_started_speaking") {
         clearDrain();
-        playback.stop();
+        // "Okay, let me see…" may have a last word to go; the answer queues right behind it.
+        if (playback.remainingMs() > 600) playback.stop();
         bargeGateRef.current.reset();
         loudFramesRef.current = 0;
         setState("SPEAKING");
@@ -558,6 +579,20 @@ export function useVoiceTutor(opts: {
           setHint(String(msg.message || MSG.voiceError));
           return;
         }
+        // The server no longer has this call (restart, or away too long): carry on with a new one.
+        if (msg.code === "session_gone" && sessionIdRef.current) {
+          sessionIdRef.current = "";
+          resumeOnOpenRef.current = false;
+          setState("CONNECTING");
+          setHint("Reconnecting to your tutor…");
+          openSocketRef.current();
+          return;
+        }
+        // Refused before the call began: the server closes next, and "connection lost" would hide why.
+        if (!sessionIdRef.current) {
+          failConnect(String(msg.message || MSG.voiceError));
+          return;
+        }
         setError(String(msg.message || MSG.voiceError));
         setState("ERROR");
       }
@@ -577,15 +612,12 @@ export function useVoiceTutor(opts: {
     [clearDrain, clearTimers, failConnect, markAudioReady, playback, pushFreshToken, startCapture, toListening],
   );
 
-  const openSocketRef = useRef<() => void>(() => undefined);
-
   openSocketRef.current = () => {
     const token = tokenRef.current;
     if (!token || endedRef.current) return;
     if (!scopeRef.current && !agentModeRef.current) return;
     sockRef.current?.close();
     sockRef.current = connectVoiceEvents(
-      token,
       (msg) => void handleEvent(msg),
       () => {
         if (userEndedRef.current || endedRef.current) return;
@@ -748,7 +780,9 @@ export function useVoiceTutor(opts: {
       const st = stateRef.current;
       const since = Date.now() - enteredAt;
       // 45 s is past the server's own worst case (RAG timeout + one Edge retry), which answers with a spoken fallback.
-      if ((st === "PROCESSING" || st === "THINKING") && since > 45_000) {
+      // A student still talking is not a stuck turn.
+      const limit = hearingRef.current ? 120_000 : 45_000;
+      if ((st === "PROCESSING" || st === "THINKING") && since > limit) {
         sockRef.current?.send({ type: "interrupt", sessionId: sessionIdRef.current });
         // setState alone leaves stateRef on the old turn, so the mic stays gated
         // and the Interrupt button hides when React bails out of a no-op update.

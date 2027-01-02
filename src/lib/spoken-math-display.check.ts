@@ -8,4 +8,6 @@ assert.equal(d("12 times 3 equals 36"), "12 × 3 = 36");
 assert.equal(d("20 minus 7 is 13, and 10 divided by 2 is 5"), "20 − 7 is 13, and 10 ÷ 2 is 5");
 assert.equal(d("You get 2 plus points for this"), "You get 2 plus points for this");
 assert.equal(d("Plus, it is fun."), "Plus, it is fun.");
+assert.equal(d("3 times 3 times 3 making 27"), "3 × 3 × 3 making 27");
+assert.equal(d("take 2 tablets 3 times 4 times a day"), "take 2 tablets 3 times 4 times a day");
 console.log("spoken-math-display ok");

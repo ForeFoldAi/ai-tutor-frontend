@@ -1,27 +1,28 @@
 import { getRtcBase, toWsBase } from "@/lib/api-base";
 
-export function voiceWsUrl(token: string): string {
+/** No login token here: addresses end up in server logs. It goes in the first message. */
+export function voiceWsUrl(): string {
   const http = getRtcBase();
   const ws = toWsBase(http) || `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
-  return `${ws}/rtc/voice?token=${encodeURIComponent(token)}`;
+  return `${ws}/rtc/voice`;
 }
 
 export type VoiceSock = {
   /** False when the socket is not open and the message was dropped. */
   send: (msg: Record<string, unknown>) => boolean;
-  sendBinary: (buf: ArrayBuffer) => void;
+  /** False when this audio was dropped: not connected, or the connection is too slow to keep up. */
+  sendBinary: (buf: ArrayBuffer) => boolean;
   close: () => void;
 };
 
 export function connectVoiceEvents(
-  token: string,
   onEvent: (msg: Record<string, unknown>) => void,
   onClose: () => void,
   onOpen?: () => void,
   onError?: () => void,
   onBinary?: (buf: ArrayBuffer) => void,
 ): VoiceSock {
-  const ws = new WebSocket(voiceWsUrl(token));
+  const ws = new WebSocket(voiceWsUrl());
   ws.binaryType = "arraybuffer";
   ws.onopen = () => onOpen?.();
   ws.onmessage = (ev) => {
@@ -49,11 +50,12 @@ export function connectVoiceEvents(
       return true;
     },
     sendBinary(buf) {
-      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.readyState !== WebSocket.OPEN) return false;
       // Interrupt and session messages share this socket. A multi-minute PCM
       // backlog keeps them stuck behind audio the server will never catch up to.
-      if (ws.bufferedAmount > 64 * 1024) return;
+      if (ws.bufferedAmount > 64 * 1024) return false;
       ws.send(buf);
+      return true;
     },
     close() {
       ws.onclose = null;

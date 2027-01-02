@@ -25,16 +25,19 @@ import {
   Send,
   Sparkles,
   Square,
+  Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/lib/auth-store";
 import { useAskAiTutorStore, type AskAiTutorMode } from "@/lib/ask-ai-tutor-store";
 import { AiTutorButtonIcon } from "@/components/ai-tutor-button-icon";
 import {
+  clearAssistantHistory,
+  getAssistantHistory,
   getStudentAssistantSuggestions,
+  saveAssistantHistory,
   streamStudentAssistantMessage,
   type WebImage,
-  type WebSource,
   type ConversationTurn,
 } from "@/api/student-assistant";
 import { studentFriendlyError } from "@/lib/student-messages";
@@ -53,31 +56,15 @@ interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  createdAt?: string;
   imagePreviewUrl?: string;
   /** Safe-search web images when the student asked for a picture/map. */
   webImages?: WebImage[];
-  webSources?: WebSource[];
 }
 
-function WebSources({ sources }: { sources: WebSource[] }) {
-  if (!sources.length) return null;
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="web-sources">
-      {sources.map((s) => (
-        <a
-          key={s.url}
-          href={s.url}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-          title={s.title}
-        >
-          <span className="font-medium">[{s.n}]</span>
-          <span className="truncate">{s.site}</span>
-        </a>
-      ))}
-    </div>
-  );
+/** Hide numbered web citations like [1][2] now that source chips are gone. */
+function withoutWebCitations(text: string) {
+  return text.replace(/(?:[ \t]*\[\d{1,2}\])+/g, "");
 }
 
 function WebImages({ images }: { images: WebImage[] }) {
@@ -198,10 +185,16 @@ function AskAiTutorChat({
   const [bootLoading, setBootLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [webSearch, setWebSearch] = useState(false);
+  /** Voice turn numbers start again with every call. */
+  const voiceCallRef = useRef(Date.now());
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
+  const savedRef = useRef("");
   const tutorImage = useTutorImageAttach();
   const [activeLab, setActiveLab] = useState<TutorLabPayload | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const voiceEndRef = useRef<() => void>(() => undefined);
   /** Object URL waiting to attach to the next voice user transcript line. */
   const pendingVoiceImageRef = useRef<string | undefined>(undefined);
@@ -236,8 +229,20 @@ function AskAiTutorChat({
     setBootLoading(true);
     (async () => {
       try {
-        const data = await getStudentAssistantSuggestions(mode);
+        const [data, saved] = await Promise.all([
+          getStudentAssistantSuggestions(mode),
+          getAssistantHistory(mode).catch(() => []),
+        ]);
         if (cancelled) return;
+        setMessages(
+          saved.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.created_at ?? undefined,
+            webImages: m.extras?.web_images as WebImage[] | undefined,
+          })),
+        );
         setSuggestedPrompts(
           (data.suggested_prompts.length
             ? data.suggested_prompts
@@ -258,17 +263,64 @@ function AskAiTutorChat({
     };
   }, [mode]);
 
+  const saveChat = useCallback(() => {
+    const rows = messagesRef.current
+      .filter((m) => m.content.trim())
+      .slice(-200)
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        created_at: m.createdAt ?? null,
+        extras: m.webImages ? { web_images: m.webImages } : null,
+      }));
+    const key = JSON.stringify(rows);
+    if (!rows.length || key === savedRef.current) return;
+    savedRef.current = key;
+    void saveAssistantHistory(mode, rows).catch(() => {
+      savedRef.current = ""; // tried again with the next message
+    });
+  }, [mode]);
+
+  // Saved once the answer (typed or spoken) has stopped growing, and when the window closes.
+  useEffect(() => {
+    if (streaming || bootLoading) return;
+    const t = window.setTimeout(saveChat, 1000);
+    return () => window.clearTimeout(t);
+  }, [messages, streaming, bootLoading, saveChat]);
+
+  const clearChat = async () => {
+    if (!window.confirm("Delete this whole chat? You cannot get it back.")) return;
+    try {
+      if (!(await clearAssistantHistory(mode))) throw new Error("not saved");
+      savedRef.current = "";
+      setMessages([]);
+      setActiveLab(null);
+      setError(null);
+    } catch {
+      setError("Could not delete the chat. Please try again.");
+    }
+  };
+
   useEffect(() => {
     return () => {
+      saveChat();
       voiceEndRef.current();
+      streamAbortRef.current?.abort();
     };
-  }, []);
+  }, [saveChat]);
 
   // Merge voice transcript lines into the shared message list (including
   // in-progress assistant text so it appears while the tutor is speaking).
   useEffect(() => {
+    if (!voice.transcript.length) {
+      voiceCallRef.current = Date.now(); // what earlier calls said stays in the chat
+      return;
+    }
+    const call = `v-${voiceCallRef.current}-`;
     setMessages((prev) => {
-      const kept = prev.filter((m) => !m.id.startsWith("v-"));
+      const kept = prev.filter((m) => !m.id.startsWith(call));
+      const times = new Map(prev.map((m) => [m.id, m.createdAt]));
       const voiceMsgs: Message[] = [];
       for (const line of voice.transcript) {
         if (!line.text && !(line.role === "user" && (line.userImageUrl || voiceImageByTurnRef.current.has(line.turnId)))) {
@@ -287,8 +339,10 @@ function AskAiTutorChat({
           }
           imagePreviewUrl = voiceImageByTurnRef.current.get(line.turnId);
         }
+        const id = `${call}${line.role === "user" ? "u" : "a"}-${line.turnId}`;
         voiceMsgs.push({
-          id: `v-${line.role === "user" ? "u" : "a"}-${line.turnId}`,
+          id,
+          createdAt: times.get(id) ?? new Date().toISOString(),
           role: line.role,
           content: line.text,
           imagePreviewUrl,
@@ -370,12 +424,15 @@ function AskAiTutorChat({
       id: `u-${Date.now()}`,
       role: "user",
       content: query || "Please help me with this image.",
+      createdAt: new Date().toISOString(),
       imagePreviewUrl: preview,
     };
     const assistantId = `a-${Date.now()}`;
-    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
+    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "", createdAt: new Date().toISOString() }]);
     setLoading(true);
     setStreaming(true);
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     try {
       await streamStudentAssistantMessage(
@@ -391,18 +448,19 @@ function AskAiTutorChat({
           onImages: (webImages) => {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webImages } : m)));
           },
-          onSources: (webSources) => {
-            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webSources } : m)));
-          },
         },
         history(),
         mode,
         imageIds.length ? imageIds : undefined,
         webSearch,
+        controller.signal,
       );
     } catch (e) {
-      setError(studentFriendlyError(e, "Something went wrong. Please try again."));
-      setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+      if (!controller.signal.aborted) {
+        setError(studentFriendlyError(e, "Something went wrong. Please try again."));
+      }
+      // Keep whatever was already written; only an empty bubble goes.
+      setMessages((prev) => prev.filter((m) => m.id !== assistantId || m.content.trim()));
     } finally {
       setLoading(false);
       setStreaming(false);
@@ -457,7 +515,7 @@ function AskAiTutorChat({
                       msg.content ? (
                         <div className="space-y-2">
                           <AssistantMessageContent
-                            content={msg.content}
+                            content={withoutWebCitations(msg.content)}
                             isStreaming={
                               streaming && msg.id === messages[messages.length - 1]?.id
                             }
@@ -470,11 +528,6 @@ function AskAiTutorChat({
                           {msg.webImages?.length ? (
                             <div className="px-1">
                               <WebImages images={msg.webImages} />
-                            </div>
-                          ) : null}
-                          {msg.webSources?.length ? (
-                            <div className="px-1">
-                              <WebSources sources={msg.webSources} />
                             </div>
                           ) : null}
                         </div>
@@ -646,6 +699,18 @@ function AskAiTutorChat({
               <MicOff className="h-4 w-4" />
             )}
           </Button>
+          {streaming ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              aria-label="Stop answering"
+              onClick={() => streamAbortRef.current?.abort()}
+            >
+              <Square className="h-4 w-4" />
+            </Button>
+          ) : (
           <Button
             type="submit"
             size="icon"
@@ -663,6 +728,7 @@ function AskAiTutorChat({
               <Send className="h-4 w-4" />
             )}
           </Button>
+          )}
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
           <Button
@@ -683,6 +749,18 @@ function AskAiTutorChat({
             <Globe className="h-3.5 w-3.5" />
             Web search
           </Button>
+          {messages.length && !voiceLive && !streaming ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1.5 text-xs text-muted-foreground"
+              onClick={() => void clearChat()}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear chat
+            </Button>
+          ) : null}
           {mode === "free" ? (
             <Button
               type="button"
