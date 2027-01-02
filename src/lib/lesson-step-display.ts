@@ -91,7 +91,11 @@ function formatStep(text: string): string {
   if (!sections.length) return text;
 
   const out: string[] = [];
-  if (before) out.push(before);
+  // "Part 2: Patterns in squares." said before its first step: a line of its own above the step.
+  const part = /(?:^|\s)(Part \d+: [^.]+)\.$/.exec(before);
+  const lead = part ? before.slice(0, part.index).trim() : before;
+  if (lead) out.push(lead);
+  if (part) out.push(part[1].replace(/: (.+)$/, ": **$1**"));
   // The chat renderer drops a heading that stands alone in its block: keep it on top of its text.
   const heading = `**Step ${head[1]} of ${head[2]} · ${head[3].trim()}**`;
 

@@ -17,6 +17,7 @@ import {
   afterExplainBack,
   afterHook,
   openLead,
+  stuckLead,
   bare,
   currentCheck,
   examQuestions,
@@ -46,6 +47,8 @@ import {
   endsWithQuestion,
   looksLikeSideQuestion,
   parseJumpStep,
+  partAsked,
+  goToPart,
   repeatStep,
   resumePrompt,
   askAgain,
@@ -138,6 +141,12 @@ export const postJson: PostJson = async <T,>(path: string, body: unknown, signal
   } catch {
     return null;
   }
+};
+
+/** Parts gone through. A topic with parts jumped over is not finished yet. */
+const partsBody = (out: LessonOutcome) => {
+  const total = out.state?.plan.parts?.length ?? 0;
+  return total ? { parts: out.parts || [], finished: (out.parts || []).length === total } : {};
 };
 
 async function fetchLesson(
@@ -328,6 +337,7 @@ export async function textLessonTurn(
   const open = async (resolved: TopicLessonPayload): Promise<TextLessonResult | null> => {
     if (lesson && lesson.topicIndex === resolved.topic_index && lesson.phase !== "done" && !startsOver(message)) {
       waiting?.stop();
+      if (resolved.start_step != null && resolved.start_step < lesson.plan.steps.length) return reply(goToPart({ ...lesson, paused: false } as TextLesson, resolved.start_step));
       return resumeAfterToggle(lesson);
     }
     // No prepared lesson yet (still being written, or the AI is busy): the chat teaches the topic now.
@@ -363,7 +373,7 @@ export async function textLessonTurn(
     // Next topic's plan is built now, so "next topic" opens at once.
     if (state.topicIndex + 1 < state.totalTopics) void fetchLesson(post, scope, { topicIndex: state.topicIndex + 1 });
     return reply(
-      openingOutcome(state, place),
+      openingOutcome(state, place, resolved.start_step),
       opening,
     );
   };
@@ -376,6 +386,8 @@ export async function textLessonTurn(
   if (active && lesson ? isLessonSmallTalk(lesson, message) : isSmallTalk(message)) return active && lesson ? resumeFrom(lesson) : null;
   // "Next step or more examples?" was asked: read the reply before anything else can claim it.
   const choice = active && lesson?.phase === "ready" ? stepChoice(message) : null;
+  const part = active && lesson ? partAsked(lesson, message) : null;
+  if (part != null) return reply(goToPart(lesson!, part));
   if (!choice && isTopicRequest(message) && !(active && isStepRequest(message))) {
     const resolved = await fetchLesson(
       post,
@@ -437,7 +449,7 @@ export async function textLessonTurn(
     case "hook":
       if (cmd === "next") out = afterHook(lesson, "Okay, let's start.");
       else if (cmd === "repeat") out = hookAgain(lesson);
-      else if (isDontKnow(message)) out = afterHook(lesson, "No problem, let's find out together.");
+      else if (isDontKnow(message)) out = afterHook(lesson, stuckLead(lesson));
       else if (looksLikeSideQuestion(message) || asksForSum(message)) return resumeFrom(lesson);
       else out = afterHook(lesson, openLead(message));
       break;
@@ -446,7 +458,7 @@ export async function textLessonTurn(
       if (lesson.askFirstPending) {
         if (cmd === "next") out = afterAskFirst(lesson, "Okay, let's find out.");
         else if (cmd === "repeat" || cmd === "example" || cmd === "hint") out = afterAskFirst(lesson, "Okay, here is the idea.");
-        else if (isDontKnow(message)) out = afterAskFirst(lesson, "No problem, let's find out together.");
+        else if (isDontKnow(message)) out = afterAskFirst(lesson, stuckLead(lesson));
         else if (looksLikeSideQuestion(message)) return resumeFrom(lesson);
         else {
           // The think-first question is the step's check: a right answer now counts.
@@ -528,7 +540,9 @@ export async function textLessonTurn(
   }
   if (!out) return null;
   if (out.completed && out.state) {
-    void post("/auth/topic-lesson/complete", { ...scopeBody(scope), topic_index: out.state.topicIndex });
+    void post("/auth/topic-lesson/complete", { ...scopeBody(scope), topic_index: out.state.topicIndex, ...partsBody(out) });
+  } else if (out.parts?.length && out.state) {
+    void post("/auth/topic-lesson/complete", { ...scopeBody(scope), topic_index: out.state.topicIndex, ...partsBody(out), finished: false });
   }
   return reply(out);
 }

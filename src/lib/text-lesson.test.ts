@@ -363,6 +363,11 @@ assert.match(resumed.text, /^Let's continue topic 4\.\n\n### Step 1 of 2/);
     assert.equal(isSmallTalk(m), false, m);
   assert.equal(lessonCommand("bye"), "stop");
   assert.equal(isDontKnow("idk"), true);
+  // The student is stuck (user's report, 2027-01-02): comfort first, then teach; nothing is marked.
+  calls.length = 0;
+  const stuck = await textLessonTurn("i cant say that", { ...startLesson(plan as never, "text")!, phase: "hook" as const }, scope, { post, mode: "lesson" });
+  assert.ok(stuck?.kind === "reply" && stuck.text.startsWith("That's okay! You don't need to know the answer yet. Let's understand it together."));
+  assert.equal(calls.length, 0);
   assert.equal(lessonCommand("nxt"), "next");
   const q = "Can you summarize the chapters topics present under this chapter?";
   calls.length = 0;
@@ -497,4 +502,11 @@ console.log("text-lesson: all checks passed");
   assert.match(out.say, /^Let's check it together\. The answer is: Closed, because Person 2 closed it\./);
   assert.ok(!/right track|Correct|exactly right/.test(out.say));
   assert.equal(out.state!.asked, s.asked);
+}
+
+// "i want to go with topics one" (user's chat, 2027-01-02) picks the topic instead of summarising it.
+{
+  const { isTopicRequest, isExplicitTopicRequest } = await import("./topic-lesson");
+  for (const m of ["i want to go with topics one", "topics 1", "topic one"]) assert.ok(isTopicRequest(m) && isExplicitTopicRequest(m), m);
+  for (const m of ["list the topics", "summarize the topics"]) assert.equal(isExplicitTopicRequest(m), false, m);
 }

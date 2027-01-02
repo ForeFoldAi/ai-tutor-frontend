@@ -86,3 +86,10 @@ assert.ok(saved.includes("\n\n**Let's follow one example:** Start with a 2 cm cu
 assert.ok(saved.endsWith("\n\n**Your turn:** How many 1 cm cubes make a 4 cm cube?"));
 const laidOut = "### Step 1 of 10: Cubes\nWe build.\n\n**Cube with side 2 cm**\n1. Blocks in one layer: 2 × 2 = 4\n\n**Your turn:** How many?";
 assert.equal(voiceTextForDisplay(laidOut), laidOut);
+
+// The part is named before its first step: a line of its own.
+assert.ok(
+  lessonStepForDisplay("Great, let's go on. Part 2: Patterns in squares. Step 3 of 9: Last Digits. Squares end in 0 or 1. Now your turn. Is 7 a square?").startsWith(
+    "Great, let's go on.\n\nPart 2: **Patterns in squares**\n\n**Step 3 of 9 · Last Digits**\n",
+  ),
+);

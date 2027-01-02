@@ -38,7 +38,6 @@ import {
   saveAssistantHistory,
   streamStudentAssistantMessage,
   type WebImage,
-  type WebSource,
   type ConversationTurn,
 } from "@/api/student-assistant";
 import { studentFriendlyError } from "@/lib/student-messages";
@@ -61,28 +60,11 @@ interface Message {
   imagePreviewUrl?: string;
   /** Safe-search web images when the student asked for a picture/map. */
   webImages?: WebImage[];
-  webSources?: WebSource[];
 }
 
-function WebSources({ sources }: { sources: WebSource[] }) {
-  if (!sources.length) return null;
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="web-sources">
-      {sources.map((s) => (
-        <a
-          key={s.url}
-          href={s.url}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-          title={s.title}
-        >
-          <span className="font-medium">[{s.n}]</span>
-          <span className="truncate">{s.site}</span>
-        </a>
-      ))}
-    </div>
-  );
+/** Hide numbered web citations like [1][2] now that source chips are gone. */
+function withoutWebCitations(text: string) {
+  return text.replace(/(?:[ \t]*\[\d{1,2}\])+/g, "");
 }
 
 function WebImages({ images }: { images: WebImage[] }) {
@@ -259,7 +241,6 @@ function AskAiTutorChat({
             content: m.content,
             createdAt: m.created_at ?? undefined,
             webImages: m.extras?.web_images as WebImage[] | undefined,
-            webSources: m.extras?.web_sources as WebSource[] | undefined,
           })),
         );
         setSuggestedPrompts(
@@ -291,7 +272,7 @@ function AskAiTutorChat({
         role: m.role,
         content: m.content,
         created_at: m.createdAt ?? null,
-        extras: m.webImages || m.webSources ? { web_images: m.webImages, web_sources: m.webSources } : null,
+        extras: m.webImages ? { web_images: m.webImages } : null,
       }));
     const key = JSON.stringify(rows);
     if (!rows.length || key === savedRef.current) return;
@@ -467,9 +448,6 @@ function AskAiTutorChat({
           onImages: (webImages) => {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webImages } : m)));
           },
-          onSources: (webSources) => {
-            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, webSources } : m)));
-          },
         },
         history(),
         mode,
@@ -537,7 +515,7 @@ function AskAiTutorChat({
                       msg.content ? (
                         <div className="space-y-2">
                           <AssistantMessageContent
-                            content={msg.content}
+                            content={withoutWebCitations(msg.content)}
                             isStreaming={
                               streaming && msg.id === messages[messages.length - 1]?.id
                             }
@@ -550,11 +528,6 @@ function AskAiTutorChat({
                           {msg.webImages?.length ? (
                             <div className="px-1">
                               <WebImages images={msg.webImages} />
-                            </div>
-                          ) : null}
-                          {msg.webSources?.length ? (
-                            <div className="px-1">
-                              <WebSources sources={msg.webSources} />
                             </div>
                           ) : null}
                         </div>

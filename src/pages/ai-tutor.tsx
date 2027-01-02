@@ -1534,6 +1534,7 @@ export default function AITutorPage() {
     };
     el.onended = () => {
       setIsVoicePlaying(false);
+      setIsVoiceLoading(false);
       audioRef.current = null;
     };
   };
@@ -1610,13 +1611,29 @@ export default function AITutorPage() {
       lastVoiceUrl.current = URL.createObjectURL(blob);
       lastVoicedMessageId.current = message.id;
 
-      if (!shouldPlay) {
+      if (shouldPlay && player) {
+        // MSE keeps the element open until the stream is closed, so "ended" never
+        // fires and the button would stay on Stop after the answer finishes.
+        player.signalNoMoreChunks();
+        await player.waitForPlaybackEnd(10 * 60_000);
+        if (chatVoicePlayerRef.current === player) {
+          player.stop();
+          chatVoicePlayerRef.current = null;
+          audioRef.current = null;
+          setIsVoicePlaying(false);
+          setIsVoiceLoading(false);
+        }
+      } else if (!shouldPlay) {
         setIsVoiceLoading(false);
       }
     } catch (error) {
       if ((error as Error)?.name === "AbortError") return;
       console.error("Voice error:", error);
       setVoiceError(studentFriendlyError(error, MSG.voiceError));
+      chatVoicePlayerRef.current?.stop();
+      chatVoicePlayerRef.current = null;
+      audioRef.current = null;
+      setIsVoicePlaying(false);
       setIsVoiceLoading(false);
     } finally {
       if (chatVoiceAbortRef.current === controller) {

@@ -259,6 +259,8 @@ export interface ChapterSubtopicApi {
   key: string;
   title: string;
   done: boolean;
+  /** Its lesson questions were missed: worth going over again. */
+  needs_practice?: boolean;
   /** The part the student studied most recently. */
   current?: boolean;
 }
